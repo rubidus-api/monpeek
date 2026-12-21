@@ -1,7 +1,7 @@
 #!/bin/sh
 # Cross-build verification for MonPeek on a Linux host with mingw-w64.
 # Usage: sh scripts/build-mingw.sh [output-dir]
-set -e
+set -eu
 
 CROSS=${CROSS:-x86_64-w64-mingw32}
 OUT=${1:-build-mingw}
@@ -20,3 +20,4 @@ if command -v wine >/dev/null 2>&1; then
 fi
 
 make OUT="$OUT" test-host
+make OUT="$OUT" test-san

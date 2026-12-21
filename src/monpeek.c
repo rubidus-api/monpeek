@@ -1,19 +1,17 @@
 /* MonPeek (monpeek.exe): a live, aspect-ratio-locked preview of any monitor
- * in an ordinary window, with click-through remote pointer control.
+ * in an ordinary window, with click-to-jump remote pointer control.
  *
  * The client area shows one monitor, letterboxed to its aspect ratio, with the
  * pointer drawn as a crosshair (red; green, blue or yellow while the left,
- * right or middle button is down). A click on the preview follows one rule:
- * when this window is on the monitor shown nothing happens, else the pointer
- * goes to the same place on that monitor and the click lands there. A
- * right-click on the title bar (or Shift+F10) opens a menu that picks the
- * monitor, turns Always on Top on or off, and exits; the title says so.
- * The restored window keeps the monitor's shape however it is sized;
- * maximized, it fills the screen, letterboxed.
+ * right or middle button is down). Clicking another monitor's preview jumps
+ * the real pointer to the same physical pixel and clicks without activating
+ * MonPeek (MA_NOACTIVATE), while the preview keeps drawing the live crosshair.
+ * When this window sits on the monitor shown, clicks do nothing. Right-click
+ * the title bar (or press Shift+F10) to pick a monitor, toggle Always on Top,
+ * or exit.
  *
  * Settings (chosen monitor, window placement, maximized state, Always on Top)
- * are kept in %USERPROFILE%\.monpeek\monpeek.ini (beside the exe if
- * USERPROFILE is unavailable). */
+ * are kept in monpeek.ini beside monpeek.exe. */
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -24,334 +22,614 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #ifndef _WIN32_WINNT
-#define _WIN32_WINNT 0x0A00 /* GetDpiForWindow: Windows 10 1607 and later */
+#define _WIN32_WINNT 0x0A00 /* Windows 10 1607+ (GetDpiForWindow, GetSystemMetricsForDpi) */
 #endif
 #ifndef WINVER
 #define WINVER 0x0A00
 #endif
 
+#include <stdint.h>
+#include <wchar.h>
 #include <windows.h>
 #include <windowsx.h>
-#include <wchar.h>
 
 #include "monpeek_calc.h"
+#include "monpeek_util.h"
 
 #define MP_CLASS L"monpeek_main_class"
 #define MP_TITLE L"MonPeek"
 #define MP_HINT L"(right-click title bar for menu)"
+#define MP_INI_SECTION L"monpeek"
 #define MP_MAX_MONITORS 16
+#define MP_MAX_EXE_PATH 32768u
 #define MP_TIMER_REFRESH 1
 #define MP_CMD_EXIT 0x10
 #define MP_CMD_TOPMOST 0x11
-#define MP_MIN_CW 160 /* smallest client size, before the monitor's shape */
+#define MP_CMD_MONITOR 0x100 /* + monitor snapshot index */
+#define MP_MIN_CW 160        /* smallest client size, before the monitor's shape */
 #define MP_MIN_CH 90
-#define MP_CMD_MONITOR 0x100 /* + monitor index */
 #define MP_COUNT(a) (sizeof(a) / sizeof((a)[0]))
+
+enum {
+    MP_PEN_BACK = 0,
+    MP_PEN_RED = 1,
+    MP_PEN_GREEN = 2,
+    MP_PEN_BLUE = 3,
+    MP_PEN_YELLOW = 4,
+    MP_PEN_COUNT = 5
+};
+
+enum {
+    MP_BTN_LEFT = 1u << 0,
+    MP_BTN_RIGHT = 1u << 1,
+    MP_BTN_MIDDLE = 1u << 2
+};
 
 typedef struct {
     HMONITOR handle;
     RECT rc;
     BOOL primary;
     WCHAR device[CCHDEVICENAME]; /* GDI name, \\.\DISPLAYn: what the setting is keyed on */
-    WCHAR label[64];             /* the monitor's own name, when Windows knows it */
+    WCHAR label[64];             /* the monitor's own friendly name, when Windows knows it */
 } MpMonitor;
 
-static MpMonitor s_monitors[MP_MAX_MONITORS];
-static int s_monitor_count = 0;
-static int s_selected = -1;
-static WCHAR s_selected_device[CCHDEVICENAME];
-static WCHAR s_ini_path[MAX_PATH];
-static int s_preview_tick = 0;
-static HDC s_buffer_dc = NULL;
-static HBITMAP s_buffer_bmp = NULL;
-static HBITMAP s_buffer_old = NULL;
-static int s_buffer_w = 0;
-static int s_buffer_h = 0;
+typedef struct {
+    DISPLAYCONFIG_PATH_INFO *paths;
+    UINT32 path_count;
+    DISPLAYCONFIG_MODE_INFO *modes;
+    UINT32 mode_count;
+} MpDisplayConfig;
 
-/* ---- monitors ------------------------------------------------------------ */
+typedef struct {
+    MpMonitor monitors[MP_MAX_MONITORS];
+    int monitor_count;
+    int selected;
+    WCHAR selected_device[CCHDEVICENAME];
+    WCHAR *ini_path; /* NULL disables INI I/O (never passes a bare filename to %WINDIR%) */
+    int preview_tick;
+    unsigned int forwarded_buttons;
+    HDC buffer_dc;
+    HBITMAP buffer_bmp;
+    HBITMAP buffer_old;
+    int buffer_w;
+    int buffer_h;
+    HPEN pens[MP_PEN_COUNT];
+    BOOL cleaned_up;
+} MpApp;
 
-/* The friendly name ("DELL U2720Q") of the monitor behind a GDI device name,
- * through DisplayConfig. Left empty when Windows does not say. */
-static void mp_friendly_name(const WCHAR *device, WCHAR *out, size_t out_count)
+typedef struct {
+    MpApp *app;
+    const MpDisplayConfig *dc;
+} MpEnumCtx;
+
+/* ---- small helpers ------------------------------------------------------- */
+
+static BOOL mp_fmt_ok(WCHAR *buf, size_t cap, int written)
 {
-    UINT32 path_count = 0, mode_count = 0;
-    out[0] = L'\0';
-    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &path_count, &mode_count) != ERROR_SUCCESS ||
-        path_count == 0)
+    if (!buf || cap == 0)
+        return FALSE;
+    if (written < 0 || (size_t)written >= cap) {
+        buf[cap - 1u] = L'\0';
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL mp_gdi_obj_ok(HGDIOBJ obj)
+{
+    return obj != NULL && obj != LongToHandle((LONG)-1);
+}
+
+static UINT mp_window_dpi(HWND hwnd)
+{
+    UINT dpi = hwnd ? GetDpiForWindow(hwnd) : 0u;
+    return dpi > 0u ? dpi : 96u;
+}
+
+static MpApp *mp_app(HWND hwnd)
+{
+    return (MpApp *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+}
+
+static const MpMonitor *mp_selected_monitor(const MpApp *app)
+{
+    if (!app || app->selected < 0 || app->selected >= app->monitor_count)
+        return NULL;
+    return &app->monitors[app->selected];
+}
+
+static const WCHAR *mp_monitor_name(const MpApp *app, int idx)
+{
+    if (!app || idx < 0 || idx >= app->monitor_count)
+        return L"";
+    if (app->monitors[idx].label[0])
+        return app->monitors[idx].label;
+    const WCHAR *d = app->monitors[idx].device;
+    return wcsncmp(d, L"\\\\.\\", 4) == 0 ? d + 4 : d;
+}
+
+/* ---- resource cleanup ---------------------------------------------------- */
+
+static void mp_free_buffer(MpApp *app)
+{
+    if (!app)
         return;
-    HANDLE heap = GetProcessHeap();
-    DISPLAYCONFIG_PATH_INFO *paths =
-        (DISPLAYCONFIG_PATH_INFO *)HeapAlloc(heap, HEAP_ZERO_MEMORY, path_count * sizeof(*paths));
-    DISPLAYCONFIG_MODE_INFO *modes =
-        (DISPLAYCONFIG_MODE_INFO *)HeapAlloc(heap, HEAP_ZERO_MEMORY, (mode_count ? mode_count : 1) * sizeof(*modes));
-    if (paths && modes &&
-        QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &path_count, paths, &mode_count, modes, NULL) == ERROR_SUCCESS) {
-        for (UINT32 i = 0; i < path_count; ++i) {
-            DISPLAYCONFIG_SOURCE_DEVICE_NAME src;
-            ZeroMemory(&src, sizeof(src));
-            src.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
-            src.header.size = sizeof(src);
-            src.header.adapterId = paths[i].sourceInfo.adapterId;
-            src.header.id = paths[i].sourceInfo.id;
-            if (DisplayConfigGetDeviceInfo(&src.header) != ERROR_SUCCESS || lstrcmpiW(src.viewGdiDeviceName, device))
-                continue;
-            DISPLAYCONFIG_TARGET_DEVICE_NAME tgt;
-            ZeroMemory(&tgt, sizeof(tgt));
-            tgt.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
-            tgt.header.size = sizeof(tgt);
-            tgt.header.adapterId = paths[i].targetInfo.adapterId;
-            tgt.header.id = paths[i].targetInfo.id;
-            if (DisplayConfigGetDeviceInfo(&tgt.header) == ERROR_SUCCESS && tgt.monitorFriendlyDeviceName[0]) {
-                lstrcpynW(out, tgt.monitorFriendlyDeviceName, (int)out_count);
-                break;
-            }
+    if (app->buffer_dc) {
+        if (mp_gdi_obj_ok(app->buffer_old))
+            SelectObject(app->buffer_dc, app->buffer_old);
+        DeleteDC(app->buffer_dc);
+        app->buffer_dc = NULL;
+    }
+    app->buffer_old = NULL;
+    if (app->buffer_bmp) {
+        DeleteObject(app->buffer_bmp);
+        app->buffer_bmp = NULL;
+    }
+    app->buffer_w = 0;
+    app->buffer_h = 0;
+}
+
+static void mp_free_pens(MpApp *app)
+{
+    if (!app)
+        return;
+    for (int i = 0; i < MP_PEN_COUNT; ++i) {
+        if (app->pens[i]) {
+            DeleteObject(app->pens[i]);
+            app->pens[i] = NULL;
         }
     }
-    if (paths)
-        HeapFree(heap, 0, paths);
-    if (modes)
-        HeapFree(heap, 0, modes);
+}
+
+static void mp_app_cleanup(MpApp *app)
+{
+    if (!app || app->cleaned_up)
+        return;
+    app->cleaned_up = TRUE;
+    mp_free_buffer(app);
+    mp_free_pens(app);
+    if (app->ini_path) {
+        HANDLE heap = GetProcessHeap();
+        if (heap)
+            HeapFree(heap, 0, app->ini_path);
+        app->ini_path = NULL;
+    }
+}
+
+/* ---- settings (beside monpeek.exe; never %WINDIR%) ----------------------- */
+
+static void mp_init_ini_path(MpApp *app)
+{
+    HANDLE heap = GetProcessHeap();
+    if (!app || !heap)
+        return;
+
+    size_t cap = MAX_PATH;
+    WCHAR *exe = NULL;
+    DWORD len = 0;
+    while (cap <= MP_MAX_EXE_PATH) {
+        if (cap > SIZE_MAX / sizeof(WCHAR))
+            break;
+        WCHAR *buf = (WCHAR *)HeapAlloc(heap, 0, cap * sizeof(WCHAR));
+        if (!buf)
+            break;
+        len = GetModuleFileNameW(NULL, buf, (DWORD)cap);
+        if (len == 0) {
+            HeapFree(heap, 0, buf);
+            break;
+        }
+        if ((size_t)len < cap) {
+            exe = buf;
+            break;
+        }
+        HeapFree(heap, 0, buf);
+        if (cap == MP_MAX_EXE_PATH)
+            break;
+        cap = (cap > MP_MAX_EXE_PATH / 2u) ? MP_MAX_EXE_PATH : (cap * 2u);
+    }
+    if (!exe)
+        return;
+
+    size_t out_cap = (size_t)len + 16u;
+    if (out_cap <= SIZE_MAX / sizeof(WCHAR)) {
+        WCHAR *ini = (WCHAR *)HeapAlloc(heap, HEAP_ZERO_MEMORY, out_cap * sizeof(WCHAR));
+        if (ini) {
+            if (mp_build_ini_path_w(exe, ini, out_cap))
+                app->ini_path = ini;
+            else
+                HeapFree(heap, 0, ini);
+        }
+    }
+    HeapFree(heap, 0, exe);
+}
+
+static void mp_ini_read_str(const MpApp *app, const WCHAR *key, WCHAR *out, DWORD out_cap)
+{
+    if (!out || out_cap == 0)
+        return;
+    out[0] = L'\0';
+    if (!app || !app->ini_path || !app->ini_path[0])
+        return;
+    GetPrivateProfileStringW(MP_INI_SECTION, key, L"", out, out_cap, app->ini_path);
+}
+
+static int mp_ini_read_int(const MpApp *app, const WCHAR *key, int def_val)
+{
+    if (!app || !app->ini_path || !app->ini_path[0])
+        return def_val;
+    return (int)GetPrivateProfileIntW(MP_INI_SECTION, key, def_val, app->ini_path);
+}
+
+static void mp_ini_write_str(const MpApp *app, const WCHAR *key, const WCHAR *val)
+{
+    if (!app || !app->ini_path || !app->ini_path[0] || !val)
+        return;
+    (void)WritePrivateProfileStringW(MP_INI_SECTION, key, val, app->ini_path);
+}
+
+static void mp_save_place(HWND hwnd, const MpApp *app)
+{
+    if (!app || !app->ini_path || !app->ini_path[0])
+        return;
+    WINDOWPLACEMENT wp;
+    ZeroMemory(&wp, sizeof(wp));
+    wp.length = sizeof(wp);
+    if (!GetWindowPlacement(hwnd, &wp))
+        return;
+    RECT r = wp.rcNormalPosition;
+    int64_t w = (int64_t)r.right - (int64_t)r.left;
+    int64_t h = (int64_t)r.bottom - (int64_t)r.top;
+    if (w <= 0 || h <= 0 || w > (int64_t)INT32_MAX || h > (int64_t)INT32_MAX)
+        return;
+    WCHAR buf[96];
+    int n = swprintf(buf, MP_COUNT(buf), L"%ld,%ld,%ld,%ld", (long)r.left, (long)r.top, (long)w, (long)h);
+    if (!mp_fmt_ok(buf, MP_COUNT(buf), n))
+        return;
+    mp_ini_write_str(app, L"place", buf);
+    mp_ini_write_str(app, L"maximized", wp.showCmd == SW_SHOWMAXIMIZED ? L"1" : L"0");
+}
+
+/* The saved place, when strictly valid and still overlapping some monitor. */
+static BOOL mp_load_place(const MpApp *app, RECT *out, BOOL *maximized)
+{
+    if (!app || !out || !maximized)
+        return FALSE;
+    WCHAR buf[96];
+    mp_ini_read_str(app, L"place", buf, (DWORD)MP_COUNT(buf));
+    if (!buf[0])
+        return FALSE;
+
+    int32_t max_w = (int32_t)GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    int32_t max_h = (int32_t)GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    if (max_w < 4096)
+        max_w = 4096;
+    if (max_w > 16384)
+        max_w = 16384;
+    if (max_h < 4096)
+        max_h = 4096;
+    if (max_h > 16384)
+        max_h = 16384;
+
+    MpRect parsed;
+    if (!mp_parse_place_w(buf, MP_MIN_CW, 100, max_w, max_h, &parsed))
+        return FALSE;
+    RECT r = {(LONG)parsed.left, (LONG)parsed.top, (LONG)parsed.right, (LONG)parsed.bottom};
+    if (!MonitorFromRect(&r, MONITOR_DEFAULTTONULL))
+        return FALSE;
+    *out = r;
+    *maximized = mp_ini_read_int(app, L"maximized", 0) != 0;
+    return TRUE;
+}
+
+/* ---- DisplayConfig snapshot & monitors ----------------------------------- */
+
+static void mp_display_config_free(MpDisplayConfig *dc)
+{
+    if (!dc)
+        return;
+    HANDLE heap = GetProcessHeap();
+    if (heap) {
+        if (dc->paths)
+            HeapFree(heap, 0, dc->paths);
+        if (dc->modes)
+            HeapFree(heap, 0, dc->modes);
+    }
+    ZeroMemory(dc, sizeof(*dc));
+}
+
+static void mp_display_config_load(MpDisplayConfig *dc)
+{
+    ZeroMemory(dc, sizeof(*dc));
+    HANDLE heap = GetProcessHeap();
+    if (!heap)
+        return;
+
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        UINT32 path_count = 0, mode_count = 0;
+        if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &path_count, &mode_count) != ERROR_SUCCESS ||
+            path_count == 0)
+            return;
+        UINT32 alloc_modes = mode_count ? mode_count : 1u;
+        if (path_count > 1024u || alloc_modes > 4096u)
+            return;
+
+        dc->paths = (DISPLAYCONFIG_PATH_INFO *)HeapAlloc(heap, HEAP_ZERO_MEMORY,
+                                                         (size_t)path_count * sizeof(*dc->paths));
+        dc->modes = (DISPLAYCONFIG_MODE_INFO *)HeapAlloc(heap, HEAP_ZERO_MEMORY,
+                                                         (size_t)alloc_modes * sizeof(*dc->modes));
+        if (!dc->paths || !dc->modes) {
+            mp_display_config_free(dc);
+            return;
+        }
+        dc->path_count = path_count;
+        dc->mode_count = mode_count;
+        LONG status =
+            QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &dc->path_count, dc->paths, &dc->mode_count, dc->modes, NULL);
+        if (status == ERROR_SUCCESS)
+            return;
+        mp_display_config_free(dc);
+        if (status != ERROR_INSUFFICIENT_BUFFER)
+            return;
+    }
+}
+
+static void mp_display_config_lookup(const MpDisplayConfig *dc, const WCHAR *device, WCHAR *out, size_t out_count)
+{
+    if (!out || out_count == 0)
+        return;
+    out[0] = L'\0';
+    if (!dc || !dc->paths || !device || !device[0])
+        return;
+    for (UINT32 i = 0; i < dc->path_count; ++i) {
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME src;
+        ZeroMemory(&src, sizeof(src));
+        src.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        src.header.size = sizeof(src);
+        src.header.adapterId = dc->paths[i].sourceInfo.adapterId;
+        src.header.id = dc->paths[i].sourceInfo.id;
+        if (DisplayConfigGetDeviceInfo(&src.header) != ERROR_SUCCESS || lstrcmpiW(src.viewGdiDeviceName, device))
+            continue;
+        DISPLAYCONFIG_TARGET_DEVICE_NAME tgt;
+        ZeroMemory(&tgt, sizeof(tgt));
+        tgt.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+        tgt.header.size = sizeof(tgt);
+        tgt.header.adapterId = dc->paths[i].targetInfo.adapterId;
+        tgt.header.id = dc->paths[i].targetInfo.id;
+        if (DisplayConfigGetDeviceInfo(&tgt.header) == ERROR_SUCCESS && tgt.monitorFriendlyDeviceName[0]) {
+            lstrcpynW(out, tgt.monitorFriendlyDeviceName, (int)out_count);
+            return;
+        }
+    }
 }
 
 static BOOL CALLBACK mp_enum_proc(HMONITOR mon, HDC dc, LPRECT rc, LPARAM data)
 {
     (void)dc;
     (void)rc;
-    (void)data;
-    if (s_monitor_count >= MP_MAX_MONITORS)
+    MpEnumCtx *ctx = (MpEnumCtx *)data;
+    if (!ctx || !ctx->app)
+        return FALSE;
+    MpApp *app = ctx->app;
+    if (app->monitor_count >= MP_MAX_MONITORS)
         return FALSE;
     MONITORINFOEXW mi;
     ZeroMemory(&mi, sizeof(mi));
     mi.cbSize = sizeof(mi);
     if (!GetMonitorInfoW(mon, (MONITORINFO *)&mi))
         return TRUE;
-    MpMonitor *m = &s_monitors[s_monitor_count++];
+    MpMonitor *m = &app->monitors[app->monitor_count++];
     m->handle = mon;
     m->rc = mi.rcMonitor;
     m->primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
     lstrcpynW(m->device, mi.szDevice, (int)MP_COUNT(m->device));
-    mp_friendly_name(m->device, m->label, MP_COUNT(m->label));
+    mp_display_config_lookup(ctx->dc, m->device, m->label, MP_COUNT(m->label));
     return TRUE;
 }
 
-/* Enumerate again and find the chosen monitor by its device name, so a monitor
- * that comes, goes or is reordered keeps the choice. When it is gone, or none
- * was chosen yet, the first monitor that is not this window's own is shown,
- * since watching the monitor the window is on is the case with nothing to do. */
-static void mp_refresh_monitors(HWND hwnd)
+/* Enumerate again and match the chosen monitor by GDI device name. When absent
+ * or unset, default to the first monitor that is not this window's own. */
+static void mp_refresh_monitors(HWND hwnd, MpApp *app)
 {
-    s_monitor_count = 0;
-    EnumDisplayMonitors(NULL, NULL, mp_enum_proc, 0);
-    s_selected = -1;
-    if (s_selected_device[0]) {
-        for (int i = 0; i < s_monitor_count; ++i) {
-            if (!lstrcmpiW(s_monitors[i].device, s_selected_device)) {
-                s_selected = i;
+    if (!app)
+        return;
+    MpDisplayConfig dc;
+    mp_display_config_load(&dc);
+    app->monitor_count = 0;
+    MpEnumCtx ctx = {app, &dc};
+    EnumDisplayMonitors(NULL, NULL, mp_enum_proc, (LPARAM)&ctx);
+    mp_display_config_free(&dc);
+
+    app->selected = -1;
+    if (app->selected_device[0]) {
+        for (int i = 0; i < app->monitor_count; ++i) {
+            if (!lstrcmpiW(app->monitors[i].device, app->selected_device)) {
+                app->selected = i;
                 break;
             }
         }
     }
-    if (s_selected < 0 && s_monitor_count > 0) {
+    if (app->selected < 0 && app->monitor_count > 0) {
+        POINT origin = {0, 0};
         HMONITOR own = hwnd ? MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
-                            : MonitorFromPoint((POINT){0, 0}, MONITOR_DEFAULTTOPRIMARY);
-        s_selected = 0;
-        for (int i = 0; i < s_monitor_count; ++i) {
-            if (s_monitors[i].handle != own) {
-                s_selected = i;
+                            : MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
+        app->selected = 0;
+        for (int i = 0; i < app->monitor_count; ++i) {
+            if (app->monitors[i].handle != own) {
+                app->selected = i;
                 break;
             }
         }
-        /* Held for this run only (not written): a later refresh, after the
-         * window has moved, keeps showing the same monitor. */
-        lstrcpynW(s_selected_device, s_monitors[s_selected].device, (int)MP_COUNT(s_selected_device));
+        /* Held for this run only (not written until the user picks one). */
+        lstrcpynW(app->selected_device, app->monitors[app->selected].device, (int)MP_COUNT(app->selected_device));
     }
 }
 
-/* The monitor's own name; without one, its device name less the "\\.\" prefix. */
-static const WCHAR *mp_monitor_name(int idx)
-{
-    if (s_monitors[idx].label[0])
-        return s_monitors[idx].label;
-    const WCHAR *d = s_monitors[idx].device;
-    return wcsncmp(d, L"\\\\.\\", 4) == 0 ? d + 4 : d;
-}
-
-static void mp_update_title(HWND hwnd)
+static void mp_update_title(HWND hwnd, const MpApp *app)
 {
     WCHAR title[160];
-    if (s_selected >= 0)
-        wsprintfW(title, L"%s - %d. %s %s", MP_TITLE, s_selected + 1, mp_monitor_name(s_selected), MP_HINT);
-    else
-        wsprintfW(title, L"%s %s", MP_TITLE, MP_HINT);
+    const MpMonitor *sel = mp_selected_monitor(app);
+    int n;
+    if (sel) {
+        n = swprintf(title, MP_COUNT(title), L"%ls - %d. %ls %ls", MP_TITLE, app->selected + 1,
+                     mp_monitor_name(app, app->selected), MP_HINT);
+    } else {
+        n = swprintf(title, MP_COUNT(title), L"%ls %ls", MP_TITLE, MP_HINT);
+    }
+    (void)mp_fmt_ok(title, MP_COUNT(title), n);
     SetWindowTextW(hwnd, title);
 }
 
 /* ---- the monitor's shape ------------------------------------------------- */
 
-/* Width and height the frame (caption and borders) adds to the client area, at
- * the window's own scale. */
-static void mp_frame_size(HWND hwnd, long *fw, long *fh)
+static void mp_frame_size(HWND hwnd, int32_t *fw, int32_t *fh)
 {
     RECT r = {0, 0, 0, 0};
     AdjustWindowRectExForDpi(&r, (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE), FALSE,
-                             (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE), GetDpiForWindow(hwnd));
-    *fw = r.right - r.left;
-    *fh = r.bottom - r.top;
+                             (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE), mp_window_dpi(hwnd));
+    *fw = (int32_t)((int64_t)r.right - (int64_t)r.left);
+    *fh = (int32_t)((int64_t)r.bottom - (int64_t)r.top);
 }
 
-/* A window size brought to the shown monitor's shape: the client area is what
- * keeps the shape, the frame is added on top. Returns FALSE when no monitor is
- * shown. */
-static BOOL mp_shape(HWND hwnd, int lead, long *cx, long *cy)
+static BOOL mp_shape(HWND hwnd, const MpApp *app, int lead, int32_t *cx, int32_t *cy)
 {
-    if (s_selected < 0)
+    const MpMonitor *sel = mp_selected_monitor(app);
+    if (!sel || !cx || !cy)
         return FALSE;
-    const RECT *m = &s_monitors[s_selected].rc;
-    long fw, fh;
+    const RECT *m = &sel->rc;
+    int64_t mw = (int64_t)m->right - (int64_t)m->left;
+    int64_t mh = (int64_t)m->bottom - (int64_t)m->top;
+    if (mw <= 0 || mh <= 0 || mw > (int64_t)INT32_MAX || mh > (int64_t)INT32_MAX)
+        return FALSE;
+    int32_t fw = 0, fh = 0;
     mp_frame_size(hwnd, &fw, &fh);
-    long cw = *cx - fw, ch = *cy - fh;
-    mp_keep_ratio(m->right - m->left, m->bottom - m->top, lead, MP_MIN_CW, MP_MIN_CH, &cw, &ch);
-    *cx = cw + fw;
-    *cy = ch + fh;
+    int64_t cw64 = (int64_t)*cx - (int64_t)fw;
+    int64_t ch64 = (int64_t)*cy - (int64_t)fh;
+    int32_t cw = cw64 > 0 ? (cw64 > (int64_t)INT32_MAX ? INT32_MAX : (int32_t)cw64) : 0;
+    int32_t ch = ch64 > 0 ? (ch64 > (int64_t)INT32_MAX ? INT32_MAX : (int32_t)ch64) : 0;
+    mp_keep_ratio((int32_t)mw, (int32_t)mh, lead, MP_MIN_CW, MP_MIN_CH, &cw, &ch);
+    int64_t out_w = (int64_t)cw + (int64_t)fw;
+    int64_t out_h = (int64_t)ch + (int64_t)fh;
+    *cx = out_w > (int64_t)INT32_MAX ? INT32_MAX : (int32_t)out_w;
+    *cy = out_h > (int64_t)INT32_MAX ? INT32_MAX : (int32_t)out_h;
     return TRUE;
 }
 
-/* After another monitor is picked: the restored window keeps its width and
- * takes the new shape. A maximized one takes it when it is restored. */
-static void mp_apply_shape(HWND hwnd)
+static void mp_apply_shape(HWND hwnd, const MpApp *app)
 {
     if (IsZoomed(hwnd) || IsIconic(hwnd))
         return;
-    RECT r;
-    GetWindowRect(hwnd, &r);
-    long cx = r.right - r.left, cy = r.bottom - r.top;
-    if (mp_shape(hwnd, MP_LEAD_WIDTH, &cx, &cy))
+    RECT r = {0, 0, 0, 0};
+    if (!GetWindowRect(hwnd, &r))
+        return;
+    int64_t rw = (int64_t)r.right - (int64_t)r.left;
+    int64_t rh = (int64_t)r.bottom - (int64_t)r.top;
+    if (rw <= 0 || rh <= 0 || rw > (int64_t)INT32_MAX || rh > (int64_t)INT32_MAX)
+        return;
+    int32_t cx = (int32_t)rw, cy = (int32_t)rh;
+    if (mp_shape(hwnd, app, MP_LEAD_WIDTH, &cx, &cy))
         SetWindowPos(hwnd, NULL, 0, 0, (int)cx, (int)cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
-static void mp_select(HWND hwnd, int idx)
+static void mp_select(HWND hwnd, MpApp *app, int idx)
 {
-    if (idx < 0 || idx >= s_monitor_count)
+    if (!app || idx < 0 || idx >= app->monitor_count)
         return;
-    s_selected = idx;
-    lstrcpynW(s_selected_device, s_monitors[idx].device, (int)MP_COUNT(s_selected_device));
-    WritePrivateProfileStringW(L"monpeek", L"monitor", s_selected_device, s_ini_path);
-    mp_update_title(hwnd);
-    mp_apply_shape(hwnd);
+    app->selected = idx;
+    app->forwarded_buttons = 0u;
+    lstrcpynW(app->selected_device, app->monitors[idx].device, (int)MP_COUNT(app->selected_device));
+    mp_ini_write_str(app, L"monitor", app->selected_device);
+    mp_update_title(hwnd, app);
+    mp_apply_shape(hwnd, app);
     InvalidateRect(hwnd, NULL, FALSE);
 }
 
-/* ---- settings ------------------------------------------------------------ */
-
-static void mp_init_ini_path(void)
+static void mp_select_by_device(HWND hwnd, MpApp *app, const WCHAR *device)
 {
-    WCHAR dir[MAX_PATH];
-    DWORD n = GetEnvironmentVariableW(L"USERPROFILE", dir, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH - 32) {
-        /* Beside the exe, when there is no profile to write to. */
-        n = GetModuleFileNameW(NULL, dir, MAX_PATH);
-        WCHAR *slash = wcsrchr(dir, L'\\');
-        if (slash)
-            *slash = L'\0';
-        wsprintfW(s_ini_path, L"%s\\monpeek.ini", dir);
+    if (!app || !device || !device[0])
         return;
+    mp_refresh_monitors(hwnd, app);
+    for (int i = 0; i < app->monitor_count; ++i) {
+        if (!lstrcmpiW(app->monitors[i].device, device)) {
+            mp_select(hwnd, app, i);
+            return;
+        }
     }
-    lstrcatW(dir, L"\\.monpeek");
-    CreateDirectoryW(dir, NULL);
-    wsprintfW(s_ini_path, L"%s\\monpeek.ini", dir);
-}
-
-static void mp_save_place(HWND hwnd)
-{
-    WINDOWPLACEMENT wp;
-    ZeroMemory(&wp, sizeof(wp));
-    wp.length = sizeof(wp);
-    if (!GetWindowPlacement(hwnd, &wp))
-        return;
-    WCHAR buf[96];
-    RECT r = wp.rcNormalPosition;
-    wsprintfW(buf, L"%d,%d,%d,%d", r.left, r.top, r.right - r.left, r.bottom - r.top);
-    WritePrivateProfileStringW(L"monpeek", L"place", buf, s_ini_path);
-    WritePrivateProfileStringW(L"monpeek", L"maximized", wp.showCmd == SW_SHOWMAXIMIZED ? L"1" : L"0", s_ini_path);
-}
-
-/* The saved place, when it is still on some monitor. */
-static BOOL mp_load_place(RECT *out, BOOL *maximized)
-{
-    WCHAR buf[96];
-    GetPrivateProfileStringW(L"monpeek", L"place", L"", buf, (DWORD)MP_COUNT(buf), s_ini_path);
-    int v[4] = {0, 0, 0, 0};
-    const WCHAR *p = buf;
-    for (int i = 0; i < 4; ++i) {
-        WCHAR *end = NULL;
-        long n = wcstol(p, &end, 10);
-        if (end == p)
-            return FALSE;
-        v[i] = (int)n;
-        p = (*end == L',') ? end + 1 : end;
-    }
-    if (v[2] < 160 || v[3] < 100)
-        return FALSE;
-    RECT r = {v[0], v[1], v[0] + v[2], v[1] + v[3]};
-    if (!MonitorFromRect(&r, MONITOR_DEFAULTTONULL))
-        return FALSE;
-    *out = r;
-    *maximized = GetPrivateProfileIntW(L"monpeek", L"maximized", 0, s_ini_path) != 0;
-    return TRUE;
+    mp_update_title(hwnd, app);
+    mp_apply_shape(hwnd, app);
+    InvalidateRect(hwnd, NULL, FALSE);
 }
 
 /* ---- geometry ------------------------------------------------------------ */
 
 static MpRect mp_rect(RECT r)
 {
-    MpRect x = {r.left, r.top, r.right, r.bottom};
+    MpRect x = {(int32_t)r.left, (int32_t)r.top, (int32_t)r.right, (int32_t)r.bottom};
     return x;
 }
 
-/* Where the preview sits in the client area: the chosen monitor's shape,
- * letterboxed. Painting and both mappings use this one rectangle. */
-static BOOL mp_view_rect(HWND hwnd, MpRect *view)
+/* Single source of truth for the preview rectangle used by painting and both
+ * coordinate mappings. */
+static BOOL mp_view_rect(HWND hwnd, const MpApp *app, MpRect *view)
 {
-    if (s_selected < 0)
+    const MpMonitor *sel = mp_selected_monitor(app);
+    if (!sel || !view)
         return FALSE;
-    RECT client;
-    GetClientRect(hwnd, &client);
-    RECT mon = s_monitors[s_selected].rc;
-    *view = mp_fit(mp_rect(client), mon.right - mon.left, mon.bottom - mon.top);
+    RECT client = {0, 0, 0, 0};
+    if (!GetClientRect(hwnd, &client))
+        return FALSE;
+    RECT mon = sel->rc;
+    int64_t mw = (int64_t)mon.right - (int64_t)mon.left;
+    int64_t mh = (int64_t)mon.bottom - (int64_t)mon.top;
+    if (mw <= 0 || mh <= 0 || mw > (int64_t)INT32_MAX || mh > (int64_t)INT32_MAX)
+        return FALSE;
+    *view = mp_fit(mp_rect(client), (int32_t)mw, (int32_t)mh);
     return view->right > view->left && view->bottom > view->top;
 }
 
 /* ---- painting ------------------------------------------------------------ */
 
-static void mp_free_buffer(void)
+static HDC mp_buffer(MpApp *app, HDC hdc, int w, int h)
 {
-    if (s_buffer_dc) {
-        SelectObject(s_buffer_dc, s_buffer_old);
-        DeleteDC(s_buffer_dc);
-        s_buffer_dc = NULL;
-    }
-    if (s_buffer_bmp) {
-        DeleteObject(s_buffer_bmp);
-        s_buffer_bmp = NULL;
-    }
-    s_buffer_w = s_buffer_h = 0;
-}
-
-static HDC mp_buffer(HDC hdc, int w, int h)
-{
-    if (s_buffer_dc && w == s_buffer_w && h == s_buffer_h)
-        return s_buffer_dc;
-    mp_free_buffer();
-    s_buffer_dc = CreateCompatibleDC(hdc);
-    s_buffer_bmp = CreateCompatibleBitmap(hdc, w, h);
-    if (!s_buffer_dc || !s_buffer_bmp) {
-        mp_free_buffer();
+    if (!app || w <= 0 || h <= 0)
+        return NULL;
+    if (app->buffer_dc && w == app->buffer_w && h == app->buffer_h)
+        return app->buffer_dc;
+    mp_free_buffer(app);
+    app->buffer_dc = CreateCompatibleDC(hdc);
+    app->buffer_bmp = CreateCompatibleBitmap(hdc, w, h);
+    if (!app->buffer_dc || !app->buffer_bmp) {
+        mp_free_buffer(app);
         return NULL;
     }
-    s_buffer_old = (HBITMAP)SelectObject(s_buffer_dc, s_buffer_bmp);
-    s_buffer_w = w;
-    s_buffer_h = h;
-    return s_buffer_dc;
+    HGDIOBJ old = SelectObject(app->buffer_dc, app->buffer_bmp);
+    if (!mp_gdi_obj_ok(old)) {
+        mp_free_buffer(app);
+        return NULL;
+    }
+    app->buffer_old = (HBITMAP)old;
+    app->buffer_w = w;
+    app->buffer_h = h;
+    return app->buffer_dc;
+}
+
+static void mp_ensure_pens(MpApp *app)
+{
+    if (!app)
+        return;
+    static const struct {
+        int width;
+        COLORREF color;
+    } specs[MP_PEN_COUNT] = {
+        {3, RGB(0, 0, 0)},     /* MP_PEN_BACK */
+        {1, RGB(255, 0, 0)},   /* MP_PEN_RED */
+        {1, RGB(0, 255, 0)},   /* MP_PEN_GREEN */
+        {1, RGB(0, 0, 255)},   /* MP_PEN_BLUE */
+        {1, RGB(255, 255, 0)}, /* MP_PEN_YELLOW */
+    };
+    for (int i = 0; i < MP_PEN_COUNT; ++i) {
+        if (!app->pens[i])
+            app->pens[i] = CreatePen(PS_SOLID, specs[i].width, specs[i].color);
+    }
 }
 
 static void mp_line(HDC dc, int x0, int y0, int x1, int y1)
@@ -360,20 +638,22 @@ static void mp_line(HDC dc, int x0, int y0, int x1, int y1)
     LineTo(dc, x1, y1);
 }
 
-static void mp_paint(HWND hwnd, HDC hdc)
+static void mp_paint(HWND hwnd, MpApp *app, HDC hdc)
 {
-    RECT client;
-    GetClientRect(hwnd, &client);
-    if (client.right <= 0 || client.bottom <= 0)
+    if (!app)
         return;
-    HDC dc = mp_buffer(hdc, client.right, client.bottom);
+    RECT client = {0, 0, 0, 0};
+    if (!GetClientRect(hwnd, &client) || client.right <= 0 || client.bottom <= 0)
+        return;
+    HDC dc = mp_buffer(app, hdc, client.right, client.bottom);
     if (!dc)
         return;
     FillRect(dc, &client, (HBRUSH)GetStockObject(BLACK_BRUSH));
 
+    const MpMonitor *sel = mp_selected_monitor(app);
     MpRect view;
-    if (mp_view_rect(hwnd, &view)) {
-        RECT mon = s_monitors[s_selected].rc;
+    if (sel && mp_view_rect(hwnd, app, &view)) {
+        RECT mon = sel->rc;
         HDC screen = GetDC(NULL);
         if (screen) {
             SetStretchBltMode(dc, HALFTONE);
@@ -384,54 +664,61 @@ static void mp_paint(HWND hwnd, HDC hdc)
             ReleaseDC(NULL, screen);
         }
 
-        POINT cursor;
+        POINT cursor = {0, 0};
         MpPoint at;
-        if (GetCursorPos(&cursor) && mp_screen_to_view(view, mp_rect(mon), (MpPoint){cursor.x, cursor.y}, &at)) {
-            COLORREF color = RGB(255, 0, 0);
+        if (GetCursorPos(&cursor) &&
+            mp_screen_to_view(view, mp_rect(mon), (MpPoint){(int32_t)cursor.x, (int32_t)cursor.y}, &at)) {
+            int pen_idx = MP_PEN_RED;
             if (GetAsyncKeyState(VK_MBUTTON) < 0)
-                color = RGB(255, 255, 0);
+                pen_idx = MP_PEN_YELLOW;
             else if (GetAsyncKeyState(VK_RBUTTON) < 0)
-                color = RGB(0, 0, 255);
+                pen_idx = MP_PEN_BLUE;
             else if (GetAsyncKeyState(VK_LBUTTON) < 0)
-                color = RGB(0, 255, 0);
-            int len = MulDiv(8, (int)GetDpiForWindow(hwnd), 96);
-            int x = (int)at.x, y = (int)at.y;
-            HPEN back = CreatePen(PS_SOLID, 3, RGB(0, 0, 0));
-            HPEN front = CreatePen(PS_SOLID, 1, color);
-            HPEN old = (HPEN)SelectObject(dc, back);
-            mp_line(dc, x - len, y, x + len + 1, y);
-            mp_line(dc, x, y - len, x, y + len + 1);
-            SelectObject(dc, front);
-            mp_line(dc, x - len, y, x + len + 1, y);
-            mp_line(dc, x, y - len, x, y + len + 1);
-            SelectObject(dc, old);
-            DeleteObject(back);
-            DeleteObject(front);
+                pen_idx = MP_PEN_GREEN;
+
+            mp_ensure_pens(app);
+            HPEN back = app->pens[MP_PEN_BACK];
+            HPEN front = app->pens[pen_idx];
+            if (back && front) {
+                HGDIOBJ old = SelectObject(dc, back);
+                if (mp_gdi_obj_ok(old)) {
+                    int len = MulDiv(8, (int)mp_window_dpi(hwnd), 96);
+                    int x = (int)at.x, y = (int)at.y;
+                    mp_line(dc, x - len, y, x + len + 1, y);
+                    mp_line(dc, x, y - len, x, y + len + 1);
+                    HGDIOBJ mid = SelectObject(dc, front);
+                    if (mp_gdi_obj_ok(mid)) {
+                        mp_line(dc, x - len, y, x + len + 1, y);
+                        mp_line(dc, x, y - len, x, y + len + 1);
+                    }
+                    SelectObject(dc, old);
+                }
+            }
         }
     }
     BitBlt(hdc, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
 }
 
-/* Every paint is a full-source StretchBlt off the screen, so the rate follows
- * who is looking: pointer on the window, every tick (10 fps); merely open,
- * every other tick (5 fps); fully covered (five sample points), once a second;
- * minimized, never. */
-static void mp_on_timer(HWND hwnd)
+/* Adaptive refresh cadence: 10 fps while hovered, 5 fps while visible,
+ * 1 fps while covered at five sample points, 0 fps when hidden/minimized. */
+static void mp_on_timer(HWND hwnd, MpApp *app)
 {
-    if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
+    if (!app || !IsWindowVisible(hwnd) || IsIconic(hwnd))
         return;
     int cadence = 2;
-    POINT pt;
-    RECT rc;
+    POINT pt = {0, 0};
+    RECT rc = {0, 0, 0, 0};
     if (GetCursorPos(&pt) && GetWindowRect(hwnd, &rc)) {
         if (PtInRect(&rc, pt)) {
             cadence = 1;
         } else {
+            LONG mid_x = rc.left + (rc.right - rc.left) / 2;
+            LONG mid_y = rc.top + (rc.bottom - rc.top) / 2;
             POINT probes[5] = {{rc.left + 8, rc.top + 8},
                                {rc.right - 9, rc.top + 8},
                                {rc.left + 8, rc.bottom - 9},
                                {rc.right - 9, rc.bottom - 9},
-                               {(rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2}};
+                               {mid_x, mid_y}};
             BOOL seen = FALSE;
             for (int i = 0; i < 5 && !seen; ++i) {
                 HWND hit = WindowFromPoint(probes[i]);
@@ -442,13 +729,13 @@ static void mp_on_timer(HWND hwnd)
                 cadence = 10;
         }
     }
-    if (++s_preview_tick < cadence)
+    if (++app->preview_tick < cadence)
         return;
-    s_preview_tick = 0;
+    app->preview_tick = 0;
     InvalidateRect(hwnd, NULL, FALSE);
 }
 
-/* ---- the click ----------------------------------------------------------- */
+/* ---- click-to-jump forwarding -------------------------------------------- */
 
 static DWORD mp_button_flag(UINT msg)
 {
@@ -465,81 +752,147 @@ static DWORD mp_button_flag(UINT msg)
         return MOUSEEVENTF_RIGHTUP;
     case WM_MBUTTONUP:
         return MOUSEEVENTF_MIDDLEUP;
+    default:
+        return 0;
     }
-    return 0;
 }
 
 static DWORD mp_up_of(UINT down_msg)
 {
-    return mp_button_flag(down_msg + 1); /* WM_xBUTTONUP follows WM_xBUTTONDOWN */
+    switch (down_msg) {
+    case WM_LBUTTONDOWN:
+        return MOUSEEVENTF_LEFTUP;
+    case WM_RBUTTONDOWN:
+        return MOUSEEVENTF_RIGHTUP;
+    case WM_MBUTTONDOWN:
+        return MOUSEEVENTF_MIDDLEUP;
+    default:
+        return 0;
+    }
 }
 
-/* Nothing when this window is on the monitor shown; else the pointer goes to
- * the same place there and the button is pressed (or let go) on it. A press
- * first lets go of the real one, which this window holds. */
-static void mp_forward_click(HWND hwnd, UINT msg, LPARAM l_param)
+static unsigned int mp_button_bit(UINT msg)
 {
-    if (s_selected < 0)
+    switch (msg) {
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP:
+        return MP_BTN_LEFT;
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONUP:
+        return MP_BTN_RIGHT;
+    case WM_MBUTTONDOWN:
+    case WM_MBUTTONUP:
+        return MP_BTN_MIDDLE;
+    default:
+        return 0u;
+    }
+}
+
+/* No-op when showing this window's own monitor. Otherwise jump the real cursor
+ * to the mapped pixel on the target monitor, verify it landed there (preventing
+ * self-click loops under UIPI/lock/clamping), and forward matching inputs. */
+static void mp_forward_click(HWND hwnd, MpApp *app, UINT msg, LPARAM l_param)
+{
+    unsigned int bit = mp_button_bit(msg);
+    DWORD flag = mp_button_flag(msg);
+    if (!app || bit == 0u || flag == 0)
         return;
-    if (MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) == s_monitors[s_selected].handle)
+
+    BOOL down = (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN);
+    if (!down) {
+        if ((app->forwarded_buttons & bit) == 0u)
+            return; /* ignore stray UP from drags originating outside MonPeek */
+        app->forwarded_buttons &= ~bit;
+    }
+
+    const MpMonitor *sel = mp_selected_monitor(app);
+    if (!sel)
         return;
+    if (MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) == sel->handle)
+        return;
+
     MpRect view;
     MpPoint target;
-    if (!mp_view_rect(hwnd, &view) ||
-        !mp_view_to_screen(view, mp_rect(s_monitors[s_selected].rc),
-                           (MpPoint){GET_X_LPARAM(l_param), GET_Y_LPARAM(l_param)}, &target))
+    if (!mp_view_rect(hwnd, app, &view) ||
+        !mp_view_to_screen(view, mp_rect(sel->rc),
+                           (MpPoint){(int32_t)GET_X_LPARAM(l_param), (int32_t)GET_Y_LPARAM(l_param)}, &target))
         return;
-    BOOL down = (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN);
+
     INPUT inputs[2];
     ZeroMemory(inputs, sizeof(inputs));
     UINT n = 0;
     if (down) {
+        DWORD up_flag = mp_up_of(msg);
+        if (up_flag == 0)
+            return;
         inputs[n].type = INPUT_MOUSE;
-        inputs[n++].mi.dwFlags = mp_up_of(msg);
+        inputs[n++].mi.dwFlags = up_flag;
     }
     inputs[n].type = INPUT_MOUSE;
-    inputs[n++].mi.dwFlags = mp_button_flag(msg);
-    SetCursorPos((int)target.x, (int)target.y);
-    SendInput(n, inputs, sizeof(INPUT));
+    inputs[n++].mi.dwFlags = flag;
+
+    if (!SetCursorPos((int)target.x, (int)target.y))
+        return;
+    POINT actual = {0, 0};
+    if (!GetCursorPos(&actual) || MonitorFromPoint(actual, MONITOR_DEFAULTTONULL) != sel->handle)
+        return;
+
+    UINT sent = SendInput(n, inputs, sizeof(INPUT));
+    if (down && sent == n)
+        app->forwarded_buttons |= bit;
 }
 
 /* ---- the title bar's menu ------------------------------------------------ */
 
-static void mp_show_menu(HWND hwnd, int x, int y)
+static void mp_show_menu(HWND hwnd, MpApp *app, int x, int y)
 {
-    mp_refresh_monitors(hwnd);
-    mp_update_title(hwnd);
+    if (!app)
+        return;
+    mp_refresh_monitors(hwnd, app);
+    mp_update_title(hwnd, app);
     HMENU menu = CreatePopupMenu();
     if (!menu)
         return;
+
     HMONITOR own = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-    for (int i = 0; i < s_monitor_count; ++i) {
-        WCHAR text[160];
-        const MpMonitor *m = &s_monitors[i];
-        wsprintfW(text, L"&%d. %s\t%d x %d%s%s", i + 1, mp_monitor_name(i), (int)(m->rc.right - m->rc.left),
-                  (int)(m->rc.bottom - m->rc.top), m->primary ? L", primary" : L"",
-                  m->handle == own ? L", this window" : L"");
+    WCHAR snap_devices[MP_MAX_MONITORS][CCHDEVICENAME];
+    int snap_count = app->monitor_count;
+    for (int i = 0; i < snap_count; ++i) {
+        const MpMonitor *m = &app->monitors[i];
+        lstrcpynW(snap_devices[i], m->device, (int)MP_COUNT(snap_devices[i]));
+        WCHAR clean_name[128];
+        mp_sanitize_menu_label_w(mp_monitor_name(app, i), clean_name, MP_COUNT(clean_name));
+        int64_t mw = (int64_t)m->rc.right - (int64_t)m->rc.left;
+        int64_t mh = (int64_t)m->rc.bottom - (int64_t)m->rc.top;
+        WCHAR text[192];
+        int n = swprintf(text, MP_COUNT(text), L"&%d. %ls\t%ld x %ld%ls%ls", i + 1, clean_name, (long)mw, (long)mh,
+                         m->primary ? L", primary" : L"", m->handle == own ? L", this window" : L"");
+        (void)mp_fmt_ok(text, MP_COUNT(text), n);
         AppendMenuW(menu, MF_STRING, (UINT_PTR)(MP_CMD_MONITOR + i), text);
     }
-    if (s_selected >= 0)
-        CheckMenuRadioItem(menu, MP_CMD_MONITOR, (UINT)(MP_CMD_MONITOR + s_monitor_count - 1),
-                           (UINT)(MP_CMD_MONITOR + s_selected), MF_BYCOMMAND);
+    if (snap_count > 0 && app->selected >= 0 && app->selected < snap_count) {
+        CheckMenuRadioItem(menu, MP_CMD_MONITOR, (UINT)(MP_CMD_MONITOR + snap_count - 1),
+                           (UINT)(MP_CMD_MONITOR + app->selected), MF_BYCOMMAND);
+    }
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     BOOL topmost = (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
     AppendMenuW(menu, MF_STRING | (topmost ? MF_CHECKED : MF_UNCHECKED), MP_CMD_TOPMOST, L"Always on &Top");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, MP_CMD_EXIT, L"E&xit");
+
     SetForegroundWindow(hwnd);
     UINT cmd = (UINT)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, x, y, 0, hwnd, NULL);
+    PostMessageW(hwnd, WM_NULL, 0, 0); /* KB135788 */
     DestroyMenu(menu);
+
     if (cmd == MP_CMD_EXIT) {
         DestroyWindow(hwnd);
     } else if (cmd == MP_CMD_TOPMOST) {
         SetWindowPos(hwnd, topmost ? HWND_NOTOPMOST : HWND_TOPMOST, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        WritePrivateProfileStringW(L"monpeek", L"topmost", topmost ? L"0" : L"1", s_ini_path);
-    } else if (cmd >= MP_CMD_MONITOR && cmd < (UINT)(MP_CMD_MONITOR + s_monitor_count)) {
-        mp_select(hwnd, (int)(cmd - MP_CMD_MONITOR));
+        mp_ini_write_str(app, L"topmost", topmost ? L"0" : L"1");
+    } else if (cmd >= MP_CMD_MONITOR && cmd < (UINT)(MP_CMD_MONITOR + snap_count)) {
+        mp_select_by_device(hwnd, app, snap_devices[cmd - MP_CMD_MONITOR]);
     }
 }
 
@@ -547,67 +900,83 @@ static void mp_show_menu(HWND hwnd, int x, int y)
 
 static LRESULT CALLBACK mp_wnd_proc(HWND hwnd, UINT msg, WPARAM w_param, LPARAM l_param)
 {
+    if (msg == WM_NCCREATE) {
+        const CREATESTRUCTW *cs = (const CREATESTRUCTW *)l_param;
+        if (cs && cs->lpCreateParams)
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)cs->lpCreateParams);
+        return DefWindowProcW(hwnd, msg, w_param, l_param);
+    }
+
+    MpApp *app = mp_app(hwnd);
+    if (!app)
+        return DefWindowProcW(hwnd, msg, w_param, l_param);
+
     switch (msg) {
     case WM_CREATE:
-        mp_refresh_monitors(hwnd);
-        mp_update_title(hwnd);
+        mp_refresh_monitors(hwnd, app);
+        mp_update_title(hwnd, app);
         SetTimer(hwnd, MP_TIMER_REFRESH, 100, NULL);
         return 0;
     case WM_MOUSEACTIVATE:
-        /* A click on the preview is meant for the other monitor: this window
-         * does not take focus for it. The title bar and buttons behave normally. */
         if (LOWORD(l_param) == HTCLIENT)
             return MA_NOACTIVATE;
         break;
     case WM_CONTEXTMENU: {
-        /* The title bar's right-click (and Shift+F10 / menu key) opens this
-         * tool's menu; Alt+Space and the icon keep the system menu. */
         if ((HWND)w_param != hwnd)
             break;
         int x = GET_X_LPARAM(l_param), y = GET_Y_LPARAM(l_param);
-        if (l_param == -1) {
-            RECT rc;
-            GetWindowRect(hwnd, &rc);
-            x = rc.left + GetSystemMetrics(SM_CXSIZEFRAME) * 2;
-            y = rc.top + GetSystemMetrics(SM_CYCAPTION) + GetSystemMetrics(SM_CYSIZEFRAME);
+        if (x == -1 && y == -1) {
+            RECT rc = {0, 0, 0, 0};
+            if (!GetWindowRect(hwnd, &rc))
+                break;
+            UINT dpi = mp_window_dpi(hwnd);
+            x = rc.left + GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) * 2;
+            y = rc.top + GetSystemMetricsForDpi(SM_CYCAPTION, dpi) + GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi);
         } else if (SendMessageW(hwnd, WM_NCHITTEST, 0, l_param) != HTCAPTION) {
             break;
         }
-        mp_show_menu(hwnd, x, y);
+        mp_show_menu(hwnd, app, x, y);
         return 0;
     }
     case WM_TIMER:
         if (w_param == MP_TIMER_REFRESH)
-            mp_on_timer(hwnd);
+            mp_on_timer(hwnd, app);
         return 0;
     case WM_DISPLAYCHANGE:
-        mp_refresh_monitors(hwnd);
-        mp_update_title(hwnd);
-        mp_apply_shape(hwnd);
+        app->forwarded_buttons = 0u;
+        mp_refresh_monitors(hwnd, app);
+        mp_update_title(hwnd, app);
+        mp_apply_shape(hwnd, app);
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
     case WM_DPICHANGED: {
         const RECT *r = (const RECT *)l_param;
+        if (!r)
+            break;
         SetWindowPos(hwnd, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top,
                      SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
     }
     case WM_GETMINMAXINFO: {
-        /* Below the shape's own minimum, so the two never pull apart. */
         MINMAXINFO *mmi = (MINMAXINFO *)l_param;
-        long fw, fh;
+        if (!mmi)
+            break;
+        int32_t fw = 0, fh = 0;
         mp_frame_size(hwnd, &fw, &fh);
         mmi->ptMinTrackSize.x = (LONG)(fw + MP_MIN_CW / 2);
         mmi->ptMinTrackSize.y = (LONG)(fh + MP_MIN_CH / 2);
         return 0;
     }
     case WM_SIZING: {
-        /* A drag keeps the shape: the dragged edge leads, the opposite edges
-         * stay where they are. */
         RECT *r = (RECT *)l_param;
-        long cx = r->right - r->left, cy = r->bottom - r->top;
+        if (!r)
+            break;
+        int64_t rw = (int64_t)r->right - (int64_t)r->left;
+        int64_t rh = (int64_t)r->bottom - (int64_t)r->top;
+        int32_t cx = rw > 0 ? (rw > (int64_t)INT32_MAX ? INT32_MAX : (int32_t)rw) : 0;
+        int32_t cy = rh > 0 ? (rh > (int64_t)INT32_MAX ? INT32_MAX : (int32_t)rh) : 0;
         int lead = (w_param == WMSZ_TOP || w_param == WMSZ_BOTTOM) ? MP_LEAD_HEIGHT : MP_LEAD_WIDTH;
-        if (!mp_shape(hwnd, lead, &cx, &cy))
+        if (!mp_shape(hwnd, app, lead, &cx, &cy))
             break;
         if (w_param == WMSZ_LEFT || w_param == WMSZ_TOPLEFT || w_param == WMSZ_BOTTOMLEFT)
             r->left = r->right - (LONG)cx;
@@ -620,19 +989,18 @@ static LRESULT CALLBACK mp_wnd_proc(HWND hwnd, UINT msg, WPARAM w_param, LPARAM 
         return TRUE;
     }
     case WM_WINDOWPOSCHANGING: {
-        /* Every other size the restored window is given (Win+Arrow snapping,
-         * a drag to a screen edge, a scale change, another program) is brought
-         * to the shape too: the largest that fits, centred where it was meant
-         * to go. A maximized window fills the screen, letterboxed. */
         WINDOWPOS *wp = (WINDOWPOS *)l_param;
+        if (!wp)
+            break;
         if ((wp->flags & SWP_NOSIZE) || (GetWindowLongPtrW(hwnd, GWL_STYLE) & (WS_MAXIMIZE | WS_MINIMIZE)))
             break;
-        long cx = wp->cx, cy = wp->cy;
-        if (!mp_shape(hwnd, MP_LEAD_FIT, &cx, &cy) || (cx == wp->cx && cy == wp->cy))
+        int32_t cx = wp->cx > 0 ? (int32_t)wp->cx : 0;
+        int32_t cy = wp->cy > 0 ? (int32_t)wp->cy : 0;
+        if (!mp_shape(hwnd, app, MP_LEAD_FIT, &cx, &cy) || (cx == wp->cx && cy == wp->cy))
             break;
         if (!(wp->flags & SWP_NOMOVE)) {
-            wp->x += (int)((wp->cx - cx) / 2);
-            wp->y += (int)((wp->cy - cy) / 2);
+            wp->x += (int)(((int64_t)wp->cx - (int64_t)cx) / 2);
+            wp->y += (int)(((int64_t)wp->cy - (int64_t)cy) / 2);
         }
         wp->cx = (int)cx;
         wp->cy = (int)cy;
@@ -646,7 +1014,7 @@ static LRESULT CALLBACK mp_wnd_proc(HWND hwnd, UINT msg, WPARAM w_param, LPARAM 
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(hwnd, &ps);
-        mp_paint(hwnd, hdc);
+        mp_paint(hwnd, app, hdc);
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -656,13 +1024,22 @@ static LRESULT CALLBACK mp_wnd_proc(HWND hwnd, UINT msg, WPARAM w_param, LPARAM 
     case WM_LBUTTONUP:
     case WM_RBUTTONUP:
     case WM_MBUTTONUP:
-        mp_forward_click(hwnd, msg, l_param);
+        mp_forward_click(hwnd, app, msg, l_param);
+        return 0;
+    case WM_ENDSESSION:
+        if (w_param)
+            mp_save_place(hwnd, app);
         return 0;
     case WM_DESTROY:
         KillTimer(hwnd, MP_TIMER_REFRESH);
-        mp_save_place(hwnd);
-        mp_free_buffer();
+        mp_save_place(hwnd, app);
+        mp_free_buffer(app);
+        mp_free_pens(app);
         PostQuitMessage(0);
+        return 0;
+    case WM_NCDESTROY:
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        mp_app_cleanup(app);
         return 0;
     }
     return DefWindowProcW(hwnd, msg, w_param, l_param);
@@ -672,10 +1049,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, PWSTR cmd_line, int show
 {
     (void)prev;
     (void)cmd_line;
-    mp_init_ini_path();
-    GetPrivateProfileStringW(L"monpeek", L"monitor", L"", s_selected_device, (DWORD)MP_COUNT(s_selected_device),
-                             s_ini_path);
-    BOOL saved_device = s_selected_device[0] != L'\0';
+
+    /* Block DLL search-order hijacking when launched directly from Downloads\. */
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+
+    MpApp app;
+    ZeroMemory(&app, sizeof(app));
+    app.selected = -1;
+
+    mp_init_ini_path(&app);
+    mp_ini_read_str(&app, L"monitor", app.selected_device, (DWORD)MP_COUNT(app.selected_device));
+    BOOL saved_device = app.selected_device[0] != L'\0';
 
     WNDCLASSEXW wc;
     ZeroMemory(&wc, sizeof(wc));
@@ -684,67 +1068,83 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, PWSTR cmd_line, int show
     wc.hInstance = instance;
     wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
     wc.hIconSm = (HICON)LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
-                                   GetSystemMetrics(SM_CYSMICON), 0);
+                                   GetSystemMetrics(SM_CYSMICON), LR_SHARED);
     wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
     wc.lpszClassName = MP_CLASS;
-    if (!RegisterClassExW(&wc))
+    if (!RegisterClassExW(&wc)) {
+        mp_app_cleanup(&app);
         return 1;
+    }
 
-    /* 640 x 400 at the pointer's monitor's scale, in the middle of it; then
-     * the saved place, if it is still on some monitor. The place is saved and
-     * restored as a WINDOWPLACEMENT (work-area coordinates) on both sides. */
-    POINT pt;
-    GetCursorPos(&pt);
+    POINT pt = {0, 0};
+    (void)GetCursorPos(&pt);
     MONITORINFO mi;
     ZeroMemory(&mi, sizeof(mi));
     mi.cbSize = sizeof(mi);
-    GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY), &mi);
-    UINT dpi = 96;
+    RECT work = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    if (GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY), &mi))
+        work = mi.rcWork;
+    if (work.right <= work.left || work.bottom <= work.top) {
+        work.left = 0;
+        work.top = 0;
+        work.right = 1024;
+        work.bottom = 768;
+    }
+
+    UINT dpi = 96u;
     HDC screen = GetDC(NULL);
     if (screen) {
-        dpi = (UINT)GetDeviceCaps(screen, LOGPIXELSX);
+        int raw_dpi = GetDeviceCaps(screen, LOGPIXELSX);
+        if (raw_dpi > 0)
+            dpi = (UINT)raw_dpi;
         ReleaseDC(NULL, screen);
     }
     int w = MulDiv(640, (int)dpi, 96);
     int h = MulDiv(400, (int)dpi, 96);
-    RECT work = mi.rcWork;
     int x = work.left + ((work.right - work.left) - w) / 2;
     int y = work.top + ((work.bottom - work.top) - h) / 2;
 
-    HWND hwnd = CreateWindowExW(0, MP_CLASS, MP_TITLE, WS_OVERLAPPEDWINDOW, x, y, w, h, NULL, NULL, instance, NULL);
-    if (!hwnd)
+    HWND hwnd = CreateWindowExW(0, MP_CLASS, MP_TITLE, WS_OVERLAPPEDWINDOW, x, y, w, h, NULL, NULL, instance, &app);
+    if (!hwnd) {
+        mp_app_cleanup(&app);
         return 1;
+    }
 
-    RECT place;
+    RECT place = {0, 0, 0, 0};
     BOOL maximized = FALSE;
-    if (mp_load_place(&place, &maximized)) {
+    if (mp_load_place(&app, &place, &maximized)) {
         WINDOWPLACEMENT wp;
         ZeroMemory(&wp, sizeof(wp));
         wp.length = sizeof(wp);
-        GetWindowPlacement(hwnd, &wp);
-        wp.rcNormalPosition = place;
-        wp.showCmd = maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
-        if (show == SW_SHOWMINIMIZED || show == SW_SHOWMINNOACTIVE || show == SW_MINIMIZE)
-            wp.showCmd = (UINT)show;
-        SetWindowPlacement(hwnd, &wp);
+        if (GetWindowPlacement(hwnd, &wp)) {
+            wp.rcNormalPosition = place;
+            wp.showCmd = maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+            if (show == SW_SHOWMINIMIZED || show == SW_SHOWMINNOACTIVE || show == SW_MINIMIZE)
+                wp.showCmd = (UINT)show;
+            SetWindowPlacement(hwnd, &wp);
+        } else {
+            ShowWindow(hwnd, show);
+        }
     } else {
         ShowWindow(hwnd, show);
     }
     UpdateWindow(hwnd);
-    /* The monitor first shown is chosen against where the window now is,
-     * unless one was saved. */
+
     if (!saved_device)
-        s_selected_device[0] = L'\0';
-    mp_refresh_monitors(hwnd);
-    mp_update_title(hwnd);
-    mp_apply_shape(hwnd);
-    if (GetPrivateProfileIntW(L"monpeek", L"topmost", 0, s_ini_path))
+        app.selected_device[0] = L'\0';
+    mp_refresh_monitors(hwnd, &app);
+    mp_update_title(hwnd, &app);
+    mp_apply_shape(hwnd, &app);
+    if (mp_ini_read_int(&app, L"topmost", 0))
         SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 
     MSG m;
-    while (GetMessageW(&m, NULL, 0, 0) > 0) {
+    ZeroMemory(&m, sizeof(m));
+    BOOL ret;
+    while ((ret = GetMessageW(&m, NULL, 0, 0)) > 0) {
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }
-    return (int)m.wParam;
+    mp_app_cleanup(&app);
+    return ret < 0 ? 1 : (int)m.wParam;
 }

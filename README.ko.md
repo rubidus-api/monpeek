@@ -1,37 +1,63 @@
-**한국어** | [English](README.md) — **MonPeek v0.1.0** — [EXE(x64)](https://github.com/rubidus-api/monpeek/releases/download/v0.1.0/monpeek.exe)
+**한국어** | [English](README.md) — **MonPeek v0.2.0** — [Pages](https://rubidus-api.github.io/monpeek/) — [EXE(x64)](https://github.com/rubidus-api/monpeek/releases/download/v0.2.0/monpeek.exe)
 
 # MonPeek (몬픽)
 
-<img src="docs/assets/icon.svg" alt="MonPeek icon" width="128" height="128" align="right"> **윈도우 11**에서 원하는 모니터 화면을 실시간으로 띄우고, 미리보기를 클릭해 다른 모니터를 바로 조작할 수 있는 경량 단일 실행 파일 도구입니다. 순수 C와 Win32 API만으로 만들었으며 설치 과정도 외부 라이브러리도 없습니다.
+<img src="docs/assets/icon.svg" alt="MonPeek icon" width="128" height="128" align="right"> 메인 모니터(노트북 화면)만 보면서 프로젝터·TV 등 따로 연결된 서브 모니터의 화면을 실시간으로 확인하고 쉽게 제어하기 위해 만든 **윈도우 11** 경량 도구입니다. 순수 C와 Win32 API만으로 만들었으며 외부 라이브러리 없이 단일 실행 파일(`monpeek.exe`) 하나로 동작합니다.
 
-**v0.1.0** — 빌드 2026-12-21
+**v0.2.0** (2026-12-22) · **[monpeek.exe 내려받기 (Windows 11 64-bit, 99 KB)](https://github.com/rubidus-api/monpeek/releases/latest/download/monpeek.exe)** · [문서 (Pages)](https://rubidus-api.github.io/monpeek/ko/) · [모든 릴리스](https://github.com/rubidus-api/monpeek/releases)
+
+> 설치 프로그램(MSI 등) 없이 단일 실행 파일(`monpeek.exe`)로만 배포합니다. 받아서 바로 실행하면 됩니다.
 
 ## 배경
 
-모니터를 여러 대 쓸 때 정면으로 보지 않는 화면을 잠깐 확인하거나 눌러야 할 때가 있습니다. MonPeek은 고른 모니터 하나를 비율이 유지되는 보통 창으로 실시간 표시하고, 미리보기 안의 클릭을 다른 모니터의 실제 좌표로 그대로 전달합니다.
+MonPeek은 원래 **메인 모니터만 보면서 따로 연결된 서브 모니터(프로젝터, TV, 외부 디스플레이 등)의 화면을 쉽게 제어하기 위해** 만들었습니다.
+
+예를 들어 **강당이나 회의실에서 노트북을 프로젝터에 확장 모드로 연결해 PPT(파워포인트)나 자료를 띄워 놓고 발표·진행할 때**, 고개를 뒤로 돌려 프로젝터 화면을 쳐다보며 마우스 커서를 찾아 조작하는 일은 번거롭고 실수하기 쉽습니다. MonPeek은 고른 서브 모니터를 비율이 유지되는 보통 창으로 메인 모니터에 실시간 표시해, 노트북 화면만 보면서 프로젝터 위 화면을 바로 보고 제어할 수 있게 해 줍니다.
 
 원래 RubraBox 안의 모니터 미리보기 창과 모니터 모니터링 도구(`monmon.exe`)였던 기능을, 단독으로 쓰고 발전시킬 수 있는 작은 Windows 도구로 독립시켰습니다.
 
-## 내려받기와 설치
+## 핵심 동작: 프리뷰 클릭으로 포인터 즉시 이동 및 화면 제어
 
-**[monpeek.exe 내려받기 — v0.1.0, 70 KB](https://github.com/rubidus-api/monpeek/releases/latest/download/monpeek.exe)** · [모든 릴리스](https://github.com/rubidus-api/monpeek/releases)
+MonPeek의 클릭은 단순히 배경 클릭만 전달하고 끝나는 방식이 아닙니다.
 
-윈도우 11 이상, 64비트에서 돕니다. 설치 과정이 없으니 아무 곳에나 두고 실행하면 됩니다. 서명이 없는 파일이므로 릴리스마다 SHA-256을 함께 올리며, PowerShell에서 `Get-FileHash .\monpeek.exe -Algorithm SHA256`으로 확인할 수 있습니다.
+- 다른 모니터(프로젝터·TV 등)를 보여 주는 미리보기 창 위를 클릭하면, **실제 Windows 마우스 포인터가 그 순간 즉각적으로 대상 모니터의 해당 위치로 이동(점프)해 클릭**합니다. 이때 MonPeek 창 자체는 활성화되지 않아(`MA_NOACTIVATE`) 작업 중인 창의 포커스를 빼앗지 않습니다.
+- **포인터가 대상 모니터로 넘어간 뒤에도 MonPeek 창 내부에 현재 마우스 포인터의 위치가 실시간 십자선으로 계속 표시**됩니다. 따라서 클릭 직후 마우스를 그대로 움직이면, 사용자는 마치 **미리보기 창 안에서 마우스 포인터를 직접 움직이며 사용하는 것과 같은 감각**으로 프로젝터 화면(PPT 슬라이드 조작, 버튼 클릭, 드래그, 영상 재생 등)을 제어할 수 있습니다.
+- 안전을 위해 MonPeek 창이 놓여 있는 자기 자신의 모니터를 보여 줄 때는 클릭해도 아무 동작도 하지 않습니다.
+
+> **왜 이런 방식을 쓰나요? (의도된 편법)** Windows에서는 미리보기 창 내부의 마우스 움직임을 그대로 다른 모니터로 실시간 전달할 수 있는 직접적인 방법이 없습니다. 그래서 미리보기를 클릭하는 순간 실제 마우스 포인터를 대상 모니터의 그 자리로 즉시 옮기고, 창 안에 포인터 위치를 계속 그려 주는 편법을 택했습니다. 덕분에 프로젝터 뒤쪽 화면을 쳐다보며 커서를 찾을 필요 없이, 노트북 화면의 프리뷰만 보고 원하는 곳을 찍어 바로 프로젝터 위 화면을 제어할 수 있습니다.
+
+![프리뷰 클릭 시 실제 마우스 포인터가 프로젝터로 즉시 이동하고 창 안의 실시간 십자 포인터로 계속 제어하는 흐름](docs/assets/click-jump-ko.png)
+
+## 스크린샷
+
+단일 모니터 Windows 11 환경에서 찍은 화면입니다(모니터가 하나뿐이라 자기 자신의 화면이 미리보기에 비칩니다).
+
+![단일 모니터 Windows 11에서 실행한 MonPeek 창: 제목줄 힌트, 미리보기 화면, 오른쪽 아래 빨간 십자 포인터](docs/assets/monpeek-window.png)
+
+![제목줄 오른쪽 클릭 메뉴: 모니터 목록, Always on Top, Exit](docs/assets/monpeek-menu.png)
+
+![Win + 왼쪽 화살표 스냅 후에도 모니터 비율을 유지한 MonPeek 창과 실시간 빨간 십자 포인터](docs/assets/monpeek-snap.png)
+
+## 내려받기와 실행
+
+**[monpeek.exe 내려받기 — v0.2.0, 99 KB](https://github.com/rubidus-api/monpeek/releases/latest/download/monpeek.exe)** · [모든 릴리스](https://github.com/rubidus-api/monpeek/releases)
+
+**MonPeek은 설치 프로그램(MSI 등) 없이 단일 실행 파일(`monpeek.exe`)로만 배포합니다.** Windows 11 이상, 64비트에서 바로 실행됩니다. 서명이 없는 파일이므로 릴리스마다 SHA-256을 함께 올리며, PowerShell에서 `Get-FileHash .\monpeek.exe -Algorithm SHA256`으로 확인할 수 있습니다.
 
 ## 빠르게 써 보기
 
-1. `monpeek.exe`를 실행합니다. 마지막으로 본 모니터나, 창이 놓여 있지 않은 첫 모니터가 보통 창으로 열립니다.
-2. 제목줄을 오른쪽 클릭(또는 `Shift + F10`, 메뉴 키)해 보여 줄 모니터를 고르거나 **Always on Top**, **Exit**를 누릅니다.
-3. 다른 모니터의 미리보기 안을 클릭하면 작업 중인 창의 포커스를 빼앗지 않고 그 모니터의 같은 자리로 포인터가 옮겨 가 클릭합니다.
+1. 노트북에 프로젝터·TV 같은 서브 모니터를 연결(확장 모드)한 뒤 `monpeek.exe`를 실행합니다. 마지막으로 본 모니터나, 창이 놓여 있지 않은 첫 서브 모니터가 보통 창으로 열립니다.
+2. 제목줄을 오른쪽 클릭(또는 `Shift + F10`, 메뉴 키)해 프로젝터 등 보여 줄 모니터를 고르거나 **Always on Top**, **Exit**를 선택합니다.
+3. 미리보기에서 조작할 위치를 클릭하면 실제 마우스 포인터가 즉시 그 모니터의 같은 위치로 이동해 클릭합니다. 이후 미리보기 안에 보이는 십자 포인터를 보며 마우스를 그대로 움직여 PPT나 창을 제어하고, 작업이 끝나면 평소처럼 마우스를 메인 모니터로 되돌리면 됩니다.
 
 ## 기능
 
 - **보통 창**: 최소화, 최대화/복원, 닫기 버튼, 작업 표시줄 버튼, Alt-Tab 항목을 갖습니다.
 - **비율 유지**: 테두리 드래그, `Win + 화살표` 스냅, 모니터 전환, DPI 변경 등 복원 상태의 모든 크기 변경에서 모니터 비율을 유지합니다. 최대화하면 검은 레터박스와 함께 화면을 채웁니다.
 - **실시간 십자 포인터**: 커서 위치를 DPI 배율에 맞춘 십자로 그립니다(기본 빨강, 왼쪽 버튼 초록, 오른쪽 파랑, 가운데 노랑).
-- **클릭 전달**: 다른 모니터를 보여 줄 때는 창을 활성화하지 않고(`MA_NOACTIVATE`) 같은 물리 좌표로 클릭을 전달합니다. 창이 있는 모니터 자신을 보여 줄 때는 아무 동작도 하지 않습니다.
+- **클릭으로 포인터 즉시 이동 및 제어**: 다른 모니터를 보여 줄 때 미리보기를 클릭하면 창을 활성화하지 않고(`MA_NOACTIVATE`) 실제 마우스 포인터가 대상 모니터의 같은 물리 좌표로 즉시 이동해 클릭합니다. 이동 뒤에도 창 내부에 실시간 포인터 위치가 계속 표시되어, 프리뷰 창 안에서 마우스를 움직이며 프로젝터 화면을 제어하는 것처럼 사용할 수 있습니다. 창이 있는 모니터 자신을 보여 줄 때는 아무 동작도 하지 않습니다.
 - **적응형 새로 고침**: 포인터가 창 위면 초당 10장, 그냥 보이면 5장, 다른 창에 완전히 가려지면 1장, 최소화하면 그리지 않습니다.
-- **단순한 설정 파일**: 선택한 모니터, 창 자리, 최대화 여부, 항상 위 상태를 `%USERPROFILE%\.monpeek\monpeek.ini`에 저장합니다(`USERPROFILE`이 없으면 실행 파일 옆).
+- **단순한 설정 파일**: 선택한 모니터, 창 자리, 최대화 여부, 항상 위 상태를 `monpeek.exe`와 같은 폴더의 `monpeek.ini`에 저장합니다.
 - **가벼운 구조**: `gdi32`와 `user32`만 링크하고 PerMonitorV2 DPI를 지원하며, 설치·서비스·네트워크 기능이 없습니다.
 
 ## 하지 않는 것
@@ -54,7 +80,7 @@ make OUT=build-mingw test-host                            # 호스트 기하 단
 build.bat release                                         # MSYS2 를 설치한 윈도우에서
 ```
 
-## 라이선스
+## 저작권과 라이선스
 
 Copyright (c) 2026 rubidus-api.
 MIT 라이선스입니다. [LICENSE](LICENSE)를 보세요. AI의 도움을 받아 만듭니다.

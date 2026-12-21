@@ -1,7 +1,7 @@
 #!/bin/sh
 # Stage built monpeek.exe into dist/ and print its SHA-256 checksum.
 # Usage: sh scripts/package-release.sh [dist-dir]
-set -e
+set -eu
 
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$root"

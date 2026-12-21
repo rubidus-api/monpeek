@@ -4,6 +4,28 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [v0.2.0] - 2026-12-22
+
+### Added
+- Bilingual GitHub Pages homepage and web user manual (`ko`/`en`), click-to-jump workflow diagrams, and Windows 11 screenshots.
+- Pure C11 utility module (`src/monpeek_util.{h,c}`) for placement parsing, INI path construction, and menu label sanitization, with expanded host unit tests and ASan/UBSan (`make test-san`).
+- Strict PE32+ release verification in `scripts/verify-release.sh` checking `DllCharacteristics` mitigations (`0x0160`) and the minimal 4-DLL import allowlist (`gdi32.dll`, `kernel32.dll`, `msvcrt.dll`, `user32.dll`).
+
+### Changed
+- Store `monpeek.ini` beside `monpeek.exe` (instead of `%USERPROFILE%\.monpeek\monpeek.ini`) for standalone portable use; disable INI reads/writes if the executable path cannot be resolved rather than falling back to `%WINDIR%`.
+- Encapsulate all runtime state in a per-window `MpApp` struct owned via `GWLP_USERDATA` (`WM_NCCREATE`/`WM_NCDESTROY`) with cached crosshair/outline `HPEN` handles and single-snapshot `QueryDisplayConfig` enumeration.
+- Save settings on `WM_ENDSESSION` in addition to `WM_DESTROY`.
+- Clarify standalone EXE-only distribution (no installer or MSI) and projector click-to-jump workflow in README and documentation.
+
+### Fixed
+- Prevent unbalanced mouse button forwarding by tracking forwarded button state (`forwarded_buttons`), verifying `SetCursorPos` and post-move target monitor identity before `SendInput`, and checking `SendInput` return counts.
+- Prevent signed 32-bit overflow in geometry calculations (`src/monpeek_calc.{h,c}`) by using `int32_t` coordinates with `int64_t`/`uint64_t` intermediate arithmetic and NULL pointer guards.
+- Fix title-bar context menu edge cases: snapshot monitor device names at menu open to avoid TOCTOU mismatch, escape `&` and strip control characters in monitor names, handle keyboard `x == -1 && y == -1` positioning with `GetSystemMetricsForDpi`, and apply KB135788 `PostMessageW(hwnd, WM_NULL, 0, 0)`.
+- Support long executable paths dynamically up to 32,768 `WCHAR`s for `monpeek.ini` path resolution.
+
+### Security
+- Call `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` at startup, enable explicit PE linker mitigations (`-Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va`), compile as `-std=c11 -Wstrict-prototypes`, and replace `wsprintfW` with bounded `swprintf`.
+
 ## [v0.1.0] - 2026-12-21
 
 ### Added

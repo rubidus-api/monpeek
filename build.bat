@@ -10,7 +10,7 @@ for /f "tokens=1-3 delims=." %%a in ("!VER_CORE!") do (
     set VER_PATCH=%%c
 )
 
-set WARNING_FLAGS=-Wall -Wextra -Wpedantic -Wshadow -Wformat=2 -Wdouble-promotion -Wconversion -Wlogical-op -Wno-unused-parameter
+set WARNING_FLAGS=-std=c11 -Wall -Wextra -Wpedantic -Wshadow -Wformat=2 -Wdouble-promotion -Wconversion -Wlogical-op -Wstrict-prototypes -Wno-unused-parameter
 
 set NONINTERACTIVE=
 set choice=
@@ -57,7 +57,7 @@ taskkill /f /im monpeek.exe >nul 2>&1
 
 echo Building monpeek [%MODE%] [Version !VERSION_STRING!] using GCC...
 windres src\monpeek.rc -O coff -o monpeek_res.o -DMP_RC_VER_MAJOR=!VER_MAJOR! -DMP_RC_VER_MINOR=!VER_MINOR! -DMP_RC_VER_PATCH=!VER_PATCH! -DMP_RC_VER_MINOR_STR=!VER_MINOR! -DMP_RC_VER_PATCH_STR=!VER_PATCH!
-gcc src\monpeek.c src\monpeek_calc.c monpeek_res.o -o monpeek.exe %FLAGS% -mwindows -municode -static -lgdi32 -luser32
+gcc src\monpeek.c src\monpeek_calc.c src\monpeek_util.c monpeek_res.o -o monpeek.exe %FLAGS% -mwindows -municode -static -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va -lgdi32 -luser32
 set BUILD_RESULT=%errorlevel%
 if exist monpeek_res.o del monpeek_res.o
 

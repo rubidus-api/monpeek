@@ -1,9 +1,15 @@
-/* Host-native test for MonPeek's geometry: the letterboxed preview, the two
- * point mappings, and aspect-ratio sizing. The unit is included directly so a
- * plain host gcc needs no extra link step. */
+/* Host-native test for MonPeek's pure C11 geometry and utility modules:
+ * letterbox fit, coordinate mappings, aspect-ratio sizing, strict INI
+ * placement parsing, executable-sibling INI path assembly, and menu label
+ * sanitization. Sources are included directly so a plain host gcc needs no
+ * extra link step. */
+#include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <wchar.h>
 
 #include "src/monpeek_calc.c"
+#include "src/monpeek_util.c"
 
 static int failures = 0;
 
@@ -15,19 +21,19 @@ static void expect(int cond, const char *what)
     }
 }
 
-static MpRect rect(long l, long t, long r, long b)
+static MpRect rect(int32_t l, int32_t t, int32_t r, int32_t b)
 {
     MpRect x = {l, t, r, b};
     return x;
 }
 
-static MpPoint pt(long x, long y)
+static MpPoint pt(int32_t x, int32_t y)
 {
     MpPoint p = {x, y};
     return p;
 }
 
-static int rect_is(MpRect a, long l, long t, long r, long b)
+static int rect_is(MpRect a, int32_t l, int32_t t, int32_t r, int32_t b)
 {
     return a.left == l && a.top == t && a.right == r && a.bottom == b;
 }
@@ -41,10 +47,14 @@ int main(void)
     expect(rect_is(mp_fit(rect(0, 0, 800, 360), 1920, 1080), 80, 0, 720, 360), "fit: side bars, centred");
     expect(rect_is(mp_fit(rect(0, 0, 640, 500), 1920, 1080), 0, 70, 640, 430), "fit: top and bottom bars");
     expect(rect_is(mp_fit(rect(10, 20, 650, 380), 1920, 1080), 10, 20, 650, 380), "fit: offset area kept");
-    /* A portrait monitor in a landscape window. */
     expect(rect_is(mp_fit(rect(0, 0, 800, 600), 1080, 1920), 231, 0, 568, 600), "fit: portrait source");
     expect(rect_is(mp_fit(rect(0, 0, 0, 600), 1920, 1080), 0, 0, 0, 0), "fit: empty area");
     expect(rect_is(mp_fit(rect(5, 5, 100, 100), 0, 1080), 5, 5, 5, 5), "fit: empty source");
+    expect(rect_is(mp_fit(rect(100, 100, 10, 10), 1920, 1080), 100, 100, 100, 100), "fit: inverted area");
+    expect(rect_is(mp_fit(rect(-2000000000, 0, 2000000000, 100), 1920, 1080), -2000000000, 0, -2000000000, 0),
+           "fit: span > INT32_MAX rejected");
+    MpRect extreme = mp_fit(rect(0, 0, 1000, 1000), 100000, 1);
+    expect(extreme.bottom - extreme.top >= 1 && extreme.right - extreme.left == 1000, "fit: extreme ratio >= 1 px");
 
     /* View to screen: a monitor to the right of the primary one, preview at half size. */
     MpRect mon = rect(1920, 0, 3840, 1080);
@@ -58,28 +68,33 @@ int main(void)
     out = pt(-7, -7);
     expect(!mp_view_to_screen(view, mon, pt(960, 10), &out) && out.x == -7, "view->screen: right edge is outside");
     expect(!mp_view_to_screen(rect(80, 0, 720, 360), mon, pt(40, 100), &out), "view->screen: letterbox is outside");
-    /* 1:1 maps every pixel to itself. */
+    expect(!mp_view_to_screen(view, mon, pt(0, 0), NULL), "view->screen: NULL out");
     expect(mp_view_to_screen(rect(0, 0, 1920, 1080), rect(0, 0, 1920, 1080), pt(1234, 567), &out) && out.x == 1234 &&
                out.y == 567,
            "view->screen: 1:1 is identity");
-    /* A monitor left of and above the primary one (negative coordinates). */
     expect(mp_view_to_screen(rect(0, 0, 640, 400), rect(-2560, -1600, 0, 0), pt(639, 399), &out) && out.x == -2 &&
                out.y == -2,
            "view->screen: negative monitor coordinates");
+    expect(mp_view_to_screen(rect(0, 0, INT32_MAX, 100), rect(0, 0, INT32_MAX, 100), pt(INT32_MAX - 1, 99), &out) &&
+               out.x == INT32_MAX - 1 && out.y == 99,
+           "view->screen: INT32_MAX width no overflow");
+    expect(!mp_view_to_screen(rect(-2000000000, 0, 2000000000, 100), mon, pt(0, 0), &out),
+           "view->screen: span > INT32_MAX rejected");
 
-    /* Screen to view, and back near the same place. */
+    /* Screen to view, and round-trip. */
     expect(mp_screen_to_view(view, mon, pt(1920, 0), &out) && out.x == 0 && out.y == 0, "screen->view: origin");
     expect(mp_screen_to_view(view, mon, pt(3839, 1079), &out) && out.x == 959 && out.y == 539,
            "screen->view: last pixel");
     expect(!mp_screen_to_view(view, mon, pt(100, 100), &out), "screen->view: other monitor is outside");
     expect(!mp_screen_to_view(view, mon, pt(3840, 100), &out), "screen->view: right edge is outside");
+    expect(!mp_screen_to_view(view, mon, pt(1920, 0), NULL), "screen->view: NULL out");
     MpPoint back;
     expect(mp_screen_to_view(view, mon, pt(2500, 700), &out) && mp_view_to_screen(view, mon, out, &back) &&
                back.x >= 2499 && back.x <= 2501 && back.y >= 699 && back.y <= 701,
            "round trip within a source pixel");
 
     /* Keeping the monitor's shape. */
-    long w = 960, h = 1040;
+    int32_t w = 960, h = 1040;
     mp_keep_ratio(1920, 1080, MP_LEAD_FIT, 160, 90, &w, &h);
     expect(w == 960 && h == 540, "keep ratio: a snapped half keeps its width");
     w = 2000, h = 300;
@@ -103,6 +118,66 @@ int main(void)
     w = 300, h = 200;
     mp_keep_ratio(0, 1080, MP_LEAD_FIT, 160, 90, &w, &h);
     expect(w == 300 && h == 200, "keep ratio: no source leaves the size alone");
+    mp_keep_ratio(1920, 1080, MP_LEAD_FIT, 160, 90, NULL, &h);
+    mp_keep_ratio(1920, 1080, MP_LEAD_FIT, 160, 90, &w, NULL);
+    w = 10, h = 10;
+    mp_keep_ratio(1920, 1080, MP_LEAD_FIT, -5, -5, &w, &h);
+    expect(w == 10 && h == 6, "keep ratio: negative min normalized");
+    w = INT32_MAX, h = INT32_MAX;
+    mp_keep_ratio(1, 2, MP_LEAD_WIDTH, 160, 90, &w, &h);
+    expect(w == INT32_MAX && h == INT32_MAX, "keep ratio: INT32_MAX clamped safely");
+
+    /* Strict INI placement parser. */
+    MpRect pr = rect(-1, -1, -1, -1);
+    expect(mp_parse_place_w(L"120,140,640,360", 160, 100, 4096, 4096, &pr) && rect_is(pr, 120, 140, 760, 500),
+           "parse_place: valid positive");
+    expect(mp_parse_place_w(L" -1920 , -100 , 800 , 600 ", 160, 100, 4096, 4096, &pr) &&
+               rect_is(pr, -1920, -100, -1120, 500),
+           "parse_place: negative coords with spaces");
+    pr = rect(1, 2, 3, 4);
+    expect(!mp_parse_place_w(L"2147483640,0,640,400", 160, 100, 4096, 4096, &pr) && rect_is(pr, 1, 2, 3, 4),
+           "parse_place: right overflow rejected");
+    expect(!mp_parse_place_w(L"999999999999999,0,640,400", 160, 100, 4096, 4096, &pr),
+           "parse_place: digit overflow rejected");
+    expect(!mp_parse_place_w(L"10,20,640,400abc", 160, 100, 4096, 4096, &pr), "parse_place: trailing junk rejected");
+    expect(!mp_parse_place_w(L"10 20 640 400", 160, 100, 4096, 4096, &pr), "parse_place: missing commas rejected");
+    expect(!mp_parse_place_w(L"10,20,159,100", 160, 100, 4096, 4096, &pr), "parse_place: width below min rejected");
+    expect(!mp_parse_place_w(L"10,20,160,99", 160, 100, 4096, 4096, &pr), "parse_place: height below min rejected");
+    expect(!mp_parse_place_w(L"10,20,20000,400", 160, 100, 16384, 16384, &pr), "parse_place: width above max rejected");
+    expect(!mp_parse_place_w(L"", 160, 100, 4096, 4096, &pr), "parse_place: empty rejected");
+    expect(!mp_parse_place_w(NULL, 160, 100, 4096, 4096, &pr), "parse_place: NULL string rejected");
+    expect(!mp_parse_place_w(L"10,20,640,400", 160, 100, 4096, 4096, NULL), "parse_place: NULL out rejected");
+
+    /* Executable-sibling INI path builder. */
+    wchar_t ini[64];
+    expect(mp_build_ini_path_w(L"C:\\Tools\\monpeek.exe", ini, 64) && wcscmp(ini, L"C:\\Tools\\monpeek.ini") == 0,
+           "ini_path: normal path");
+    expect(mp_build_ini_path_w(L"C:\\monpeek.exe", ini, 64) && wcscmp(ini, L"C:\\monpeek.ini") == 0,
+           "ini_path: drive root");
+    expect(mp_build_ini_path_w(L"\\\\srv\\share\\monpeek.exe", ini, 64) &&
+               wcscmp(ini, L"\\\\srv\\share\\monpeek.ini") == 0,
+           "ini_path: UNC path");
+    expect(mp_build_ini_path_w(L"C:\\monpeek.exe", ini, 15) && wcscmp(ini, L"C:\\monpeek.ini") == 0,
+           "ini_path: exact fit");
+    expect(!mp_build_ini_path_w(L"C:\\monpeek.exe", ini, 14) && ini[0] == L'\0',
+           "ini_path: 1 short rejected and cleared");
+    expect(!mp_build_ini_path_w(L"monpeek.exe", ini, 64) && ini[0] == L'\0',
+           "ini_path: bare relative name rejected");
+    expect(!mp_build_ini_path_w(L"\\monpeek.exe", ini, 64) && ini[0] == L'\0',
+           "ini_path: leading slash only rejected");
+    expect(!mp_build_ini_path_w(L"", ini, 64) && !mp_build_ini_path_w(NULL, ini, 64), "ini_path: empty/NULL rejected");
+
+    /* Menu label sanitizer. */
+    wchar_t lbl[32];
+    expect(mp_sanitize_menu_label_w(L"DELL U2720Q", lbl, 32) == 11 && wcscmp(lbl, L"DELL U2720Q") == 0,
+           "menu_label: plain name");
+    expect(mp_sanitize_menu_label_w(L"B&O & Co", lbl, 32) == 10 && wcscmp(lbl, L"B&&O && Co") == 0,
+           "menu_label: ampersands escaped");
+    expect(mp_sanitize_menu_label_w(L"Dell\tU27\r\n", lbl, 32) == 7 && wcscmp(lbl, L"DellU27") == 0,
+           "menu_label: control chars stripped");
+    expect(mp_sanitize_menu_label_w(L"ab&", lbl, 4) == 2 && wcscmp(lbl, L"ab") == 0,
+           "menu_label: no dangling ampersand on truncation");
+    expect(mp_sanitize_menu_label_w(NULL, lbl, 4) == 0 && lbl[0] == L'\0', "menu_label: NULL src");
 
     if (failures) {
         printf("test_monpeek: %d failure(s)\n", failures);

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build, stage, and verify the MonPeek release executable in dist/.
 # Usage: sh scripts/release.sh [dist-dir]
-set -e
+set -eu
 
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$root"
