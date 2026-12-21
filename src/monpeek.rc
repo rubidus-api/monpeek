@@ -1,0 +1,48 @@
+#include <winver.h>
+
+/* MonPeek resources. Version is passed in from VER.txt by Makefile / build.bat. */
+#ifndef MP_RC_VER_MAJOR
+#define MP_RC_VER_MAJOR 0
+#define MP_RC_VER_MINOR 1
+#define MP_RC_VER_PATCH 0
+#endif
+#ifndef MP_RC_VER_MINOR_STR
+#define MP_RC_VER_MINOR_STR 1
+#define MP_RC_VER_PATCH_STR 0
+#endif
+
+#define MP_RC_STR_HELPER(x) #x
+#define MP_RC_STR(x) MP_RC_STR_HELPER(x)
+#define MP_RC_VERSION_STR                                                                                              \
+    "v" MP_RC_STR(MP_RC_VER_MAJOR) "." MP_RC_STR(MP_RC_VER_MINOR_STR) "." MP_RC_STR(MP_RC_VER_PATCH_STR)
+
+1 ICON "monpeek.ico"
+1 24 "monpeek.manifest"
+
+1 VERSIONINFO
+FILEVERSION MP_RC_VER_MAJOR, MP_RC_VER_MINOR, MP_RC_VER_PATCH, 0
+PRODUCTVERSION MP_RC_VER_MAJOR, MP_RC_VER_MINOR, MP_RC_VER_PATCH, 0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "ProductName", "MonPeek"
+            VALUE "FileDescription", "MonPeek - Live monitor preview"
+            VALUE "FileVersion", MP_RC_VERSION_STR
+            VALUE "ProductVersion", MP_RC_VERSION_STR
+            VALUE "OriginalFilename", "monpeek.exe"
+            VALUE "CompanyName", "rubidus-api"
+            VALUE "LegalCopyright", "MIT License"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
