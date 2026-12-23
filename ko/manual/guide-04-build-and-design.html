@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>4 구조, 빌드 및 검증 — MonPeek 설명서</title><link rel="alternate" hreflang="en" href="../../en/manual/guide-04-build-and-design.html"><link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml"><style>@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-italic.woff2") format("woff2");
+  font-weight:400; font-style:italic; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-kr.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-kr-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans-kr.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans-kr-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono"; src:url("../../fonts/mono.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono"; src:url("../../fonts/mono-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono En"; src:url("../../fonts/mono-en.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono En"; src:url("../../fonts/mono-en-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+</style><link rel="stylesheet" href="/kit/v1/doc.css" onerror="this.onerror=null;this.href='../../assets/kit/v1/doc.css'">
+<script>(function(){try{var L=localStorage,o='monpeek-read';if(o&&o!=='doc-read'&&L.getItem(o)!==null&&L.getItem('doc-read')===null){var v=JSON.parse(L.getItem(o)||'{}');delete v.width;L.setItem('doc-read',JSON.stringify(v));L.removeItem(o);}var s=JSON.parse(L.getItem('doc-read')||'{}');var r=document.documentElement;if(s.theme&&s.theme!=='auto')r.setAttribute('data-theme',s.theme);if(s.fg)r.style.setProperty('--fg',s.fg);if(s.bg)r.style.setProperty('--bg',s.bg);if(s.link)r.style.setProperty('--link',s.link);if(s.width==='fit')r.setAttribute('data-measure','fit');if(s.layout==='desktop'||s.layout==='mobile')r.setAttribute('data-layout',s.layout);if(s.layout==='desktop'){var m=document.querySelector('meta[name=viewport]');if(m)m.setAttribute('content','width=1100');}}catch(e){}})();</script></head>
+<body>
+<a class="skip" href="#content">본문으로 건너뛰기</a>
+<div class="bar"><button class="menu-btn" id="set-open" type="button" aria-expanded="false" aria-controls="here-panel" aria-label="메뉴" title="메뉴">☰</button><a class="back" href="index.html" title="뒤로">← <span class="lbl">뒤로</span></a><span class="place"><strong><a href="index.html">MonPeek 설명서</a></strong><span class="cur"> › 4장</span></span><span class="bar-nav"><a class="nb prev" href="guide-03-window-and-settings.html">‹ <span class="lbl">이전</span></a><a class="nb toc" href="index.html"><span class="lbl">목차</span></a><span class="nb next off" aria-hidden="true"><span class="lbl">다음</span> ›</span></span></div><div id="here-panel" class="here-panel" hidden><div class="here-head"><strong>이 장의 차례</strong></div><div class="here-body"><a class="lv3" href="#주요-파일-구조"><span class="tf-no">4.1</span>주요 파일 구조</a><a class="lv3" href="#하지-않는-것"><span class="tf-no">4.2</span>하지 않는 것</a><a class="lv3" href="#직접-빌드하기"><span class="tf-no">4.3</span>직접 빌드하기</a><a class="lv3" href="#검증-현황"><span class="tf-no">4.4</span>검증 현황</a><a class="lv3" href="#유래와-라이선스"><span class="tf-no">4.5</span>유래와 라이선스</a></div></div>
+<main id="content"><div class="wrap">
+<h2>4 구조, 빌드 및 검증</h2><p>MonPeek은 외부 라이브러리 없이 순수 C(C99/C11)와 Win32 API만으로 구성되어 있습니다. 링크하는 시스템 라이브러리는 <code>gdi32</code>와 <code>user32</code>뿐이고, Windows에 들어 있는 <code>d3d11</code>, <code>dxgi</code>, <code>d3dcompiler_47</code>, <code>shell32</code>는 실행 중에 System32에서 불러옵니다.</p><h3 id="주요-파일-구조">4.1 주요 파일 구조<a class="plink" href="#주요-파일-구조" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><figure class="tbl"><div class="tblwrap"><table><tr><th>파일</th><th>역할</th></tr><tr><td><code>src/​monpeek.​c</code></td><td>Win32 창 프로시저, 모니터 열거, 제목줄 메뉴, 포인터 즉시 이동 및 클릭 처리, INI 저장</td></tr><tr><td><code>src/​monpeek_​render.​h</code>, <code>src/​monpeek_​render.​c</code></td><td>렌더 스레드: GPU 캡처와 축소, GDI 대체 경로, 십자 포인터</td></tr><tr><td><code>src/​monpeek_​notice.​h</code>, <code>src/​monpeek_​notice.​c</code></td><td>미리보기 위쪽의 커서 안내줄</td></tr><tr><td><code>src/​monpeek_​help.​h</code>, <code>src/​monpeek_​help.​c</code></td><td>도움말 창: 배치, 링크 버튼, 사용법</td></tr><tr><td><code>src/​monpeek_​calc.​h</code>, <code>src/​monpeek_​calc.​c</code></td><td>Win32 의존성이 없는 순수 기하 계산(<code>mp_​fit</code>, <code>mp_​keep_​ratio</code>, <code>mp_​view_​to_​screen</code>, <code>mp_​screen_​to_​view</code>)</td></tr><tr><td><code>src/​monpeek_​util.​h</code>, <code>src/​monpeek_​util.​c</code></td><td>Win32 의존성이 없는 순수 유틸리티(엄격한 <code>place=</code> 파서, 실행 파일 옆 <code>monpeek.​ini</code> 경로 조립, 메뉴 라벨 정제)</td></tr><tr><td><code>src/​monpeek.​manifest</code></td><td><code>PerMonitorV2</code> DPI 인식 선언 (모든 디스플레이에서 물리 픽셀 기준 캡처·좌표 사용)</td></tr><tr><td><code>src/​monpeek.​rc</code>, <code>src/​monpeek.​ico</code></td><td>버전 정보 리소스와 실행 파일 아이콘</td></tr><tr><td><code>tests/​test_​monpeek.​c</code></td><td>Linux 호스트에서 네이티브로 실행하는 기하 계산 단위 테스트</td></tr></table></div></figure><h3 id="하지-않는-것">4.2 하지 않는 것<a class="plink" href="#하지-않는-것" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><ul><li>영상 녹화, 소리 캡처, 네트워크 전송(소켓·HTTP 임포트 없음)</li><li>Windows 서비스 설치, 관리자 권한 요구, 레지스트리 변경</li><li>디스플레이 설정(밝기, 해상도, 배율, 화면 배치) 변경</li><li>설치 프로그램(MSI 등) 패키징: 단일 실행 파일(<code>monpeek.exe</code>)로만 배포</li></ul><h3 id="직접-빌드하기">4.3 직접 빌드하기<a class="plink" href="#직접-빌드하기" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><p>MinGW-w64 GCC와 GNU <code>make</code>만 있으면 빌드할 수 있습니다. 버전은 <code>VER.txt</code> 한 곳에서 관리합니다.</p><pre><code data-lang="sh"><strong>make</strong><strong> CROSS=x86_64-w64-mingw32- OUT=build-mingw release    </strong><em><span class="tok-c">#</span></em><em><span class="tok-c"> Linux 또는 macOS에서 교차 빌드</span></em>
+<strong>make</strong><strong> OUT=build-mingw test-host                            </strong><em><span class="tok-c">#</span></em><em><span class="tok-c"> 호스트 기하 단위 테스트</span></em>
+<strong>build.bat</strong><strong> release                                         </strong><em><span class="tok-c">#</span></em><em><span class="tok-c"> MSYS2를 설치한 Windows에서 빌드</span></em></code></pre><p>릴리스 산출물 <code>dist/monpeek-&lt;버전>.exe</code>는 <code>sh scripts/release.sh</code>로 생성합니다.</p><h3 id="검증-현황">4.4 검증 현황<a class="plink" href="#검증-현황" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><ul><li>MinGW-w64 GCC 경고 없는 빌드(<code>-lgdi32 -luser32</code>만 링크)를 통과합니다.</li><li>비율 유지, 레터박스, 픽셀 중심 좌표 변환 계약은 <code>tests/test_monpeek.c</code>로 호스트에서 자동 검증합니다.</li><li>창 동작, 제목줄 메뉴, 비율 유지, 설정 저장은 Windows 11 가상 머신에서 자동 검증합니다. 다른 모니터로 포인터를 이동해 클릭하는 동작과 커서 안내줄은 가상 모니터 두 대로 검증합니다. <strong>모니터마다 배율이 다른 환경은 아직 확인하지 못했습니다.</strong></li></ul><h3 id="유래와-라이선스">4.5 유래와 라이선스<a class="plink" href="#유래와-라이선스" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><p>원래 RubraBox 안의 모니터 미리보기 창과 모니터 모니터링 도구(<code>monmon.exe</code>)였던 기능을 독립된 Windows 도구로 분리했습니다. 코드는 MIT 라이선스로 공개합니다.</p>
+<div class="nav"><a href="guide-03-window-and-settings.html">← 이전</a><span class="sp"></span><a href="index.html">목차로</a><span class="sp"></span><span></span></div>
+</div></main>
+<script type="application/json" id="doc-data">{"lang": "ko", "other": "../../en/manual/guide-04-build-and-design.html", "ver": "v0.3.1", "toc_full": "toc.html", "pdf": "", "repo": "https://github.com/rubidus-api/monpeek", "home": "https://rubidus-api.github.io/", "repos": "https://github.com/rubidus-api", "t_repo": "MonPeek GitHub 저장소", "t_home": "rubidus-api.github.io - 전체 프로젝트", "t_repos": "github.com/rubidus-api - 모든 저장소", "links": [], "colors": true, "search_none": "찾은 항목이 없습니다"}</script><script src="/kit/v1/doc.js" onerror="var s=document.createElement('script');s.src='../../assets/kit/v1/doc.js';document.body.appendChild(s)"></script></body></html>
