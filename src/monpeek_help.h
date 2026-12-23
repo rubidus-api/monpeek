@@ -7,6 +7,9 @@
 #define MP_IDS_VERSION 1
 
 #ifndef RC_INVOKED
+/* TRUE when Windows is shown in Korean: Korean texts, otherwise English. */
+BOOL mp_ui_korean(void);
+
 /* Shows the help window owned by `owner`, or brings the open one forward: name,
  * version, copyright, links to copy or open, and how to use the program. */
 void mp_help_show(HWND owner);

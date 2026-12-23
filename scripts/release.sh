@@ -19,4 +19,4 @@ sh scripts/verify-release.sh "$DIST"
 echo
 echo "release: $VERSION is ready in $DIST/"
 ls -l "$DIST"
-echo "release: upload $DIST/monpeek.exe with the checksum above"
+echo "release: upload $DIST/monpeek-$VERSION.exe with the checksum above"

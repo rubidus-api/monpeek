@@ -42,6 +42,10 @@ enum { MP_LEAD_FIT = 0, MP_LEAD_WIDTH = 1, MP_LEAD_HEIGHT = 2 };
  * An empty source or NULL w/h leaves the size alone. */
 void mp_keep_ratio(int32_t src_w, int32_t src_h, int lead, int32_t min_w, int32_t min_h, int32_t *w, int32_t *h);
 
+/* The side of `from` on which `to` lies; MP_WAY_NONE when they overlap. */
+enum { MP_WAY_NONE = 0, MP_WAY_LEFT, MP_WAY_RIGHT, MP_WAY_UP, MP_WAY_DOWN };
+int mp_way_to(MpRect from, MpRect to);
+
 /* Milliseconds between frames: -1 draws nothing (hidden or minimized), 0 follows
  * the display. A window on the monitor it shows is capped, since each frame it
  * presents changes that monitor again. */

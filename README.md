@@ -1,10 +1,10 @@
-[한국어](README.ko.md) | **English** — **MonPeek v0.3.0** — [Pages](https://rubidus-api.github.io/monpeek/) — [EXE(x64)](https://github.com/rubidus-api/monpeek/releases/download/v0.3.0/monpeek.exe)
+[한국어](README.ko.md) | **English** — **MonPeek v0.3.1** — [Pages](https://rubidus-api.github.io/monpeek/) — [EXE(x64)](https://github.com/rubidus-api/monpeek/releases/download/v0.3.1/monpeek-v0.3.1.exe)
 
 # MonPeek
 
 <img src="docs/assets/icon.svg" alt="MonPeek icon" width="128" height="128" align="right"> A lightweight **Windows 11** live preview window built to view and control connected secondary displays (projectors, TVs, external monitors) while looking only at your main laptop or desktop screen. Written in pure C against the Win32 API with no external libraries, distributed exclusively as a single standalone `.exe`.
 
-**v0.3.0** (2026-12-23) · **[Download monpeek.exe (Windows 11 64-bit, 123 KB)](https://github.com/rubidus-api/monpeek/releases/latest/download/monpeek.exe)** · [Docs (Pages)](https://rubidus-api.github.io/monpeek/en/) · [All releases](https://github.com/rubidus-api/monpeek/releases)
+**v0.3.1** (2026-12-23) · **[Download monpeek-v0.3.1.exe (Windows 11 64-bit, 128 KB)](https://github.com/rubidus-api/monpeek/releases/download/v0.3.1/monpeek-v0.3.1.exe)** · [Docs (Pages)](https://rubidus-api.github.io/monpeek/en/) · [All releases](https://github.com/rubidus-api/monpeek/releases)
 
 > MonPeek is distributed exclusively as a single standalone `.exe` (`monpeek.exe`) — no installer or MSI. Download and run it directly.
 
@@ -40,9 +40,9 @@ Captured on a single-monitor Windows 11 environment (so MonPeek mirrors its own 
 
 ## Download and run
 
-**[Download monpeek.exe — v0.3.0, 123 KB](https://github.com/rubidus-api/monpeek/releases/latest/download/monpeek.exe)** · [All releases](https://github.com/rubidus-api/monpeek/releases)
+**[Download monpeek-v0.3.1.exe — v0.3.1, 128 KB](https://github.com/rubidus-api/monpeek/releases/download/v0.3.1/monpeek-v0.3.1.exe)** · [All releases](https://github.com/rubidus-api/monpeek/releases)
 
-**MonPeek is distributed exclusively as a single standalone `.exe` (`monpeek.exe`) with no installer or MSI.** It runs directly on Windows 11 or later, 64-bit. The file is unsigned, so each release lists its SHA-256; verify it in PowerShell with `Get-FileHash .\monpeek.exe -Algorithm SHA256`.
+**MonPeek is distributed exclusively as a single standalone `.exe` (`monpeek.exe`) with no installer or MSI.** It runs directly on Windows 11 or later, 64-bit. The file is unsigned, so each release lists its SHA-256; verify it in PowerShell with `Get-FileHash .\monpeek-v0.3.1.exe -Algorithm SHA256`.
 
 ## Quick start
 
@@ -56,6 +56,7 @@ Captured on a single-monitor Windows 11 environment (so MonPeek mirrors its own 
 - **Aspect-ratio lock**: restored window resizing keeps the shown monitor's shape across edge drags, `Win + Arrow` snapping, monitor switching, and DPI changes. Maximized, it fills the screen letterboxed in black.
 - **Live crosshair pointer**: draws the cursor position as a DPI-scaled crosshair (red by default; green while the left button is held, blue for right, yellow for middle).
 - **Click-to-jump pointer control**: clicking a preview of another monitor immediately moves the real pointer to the same physical pixel and clicks without activating MonPeek (`MA_NOACTIVATE`). Because the preview keeps showing the live crosshair, subsequent mouse movement feels like steering the pointer inside the preview window to control a projector or secondary screen. When MonPeek sits on the monitor it shows, clicks do nothing.
+- **Pointer guide**: a line above the preview tells you that a click moves the pointer to the other monitor. While the pointer is there the line turns amber and says which way to move the mouse to come back.
 - **Smooth live preview**: captures and scales on the GPU at the display's own refresh rate, drawing only when something changes. Falls back to GDI at up to 30 fps where GPU capture is unavailable. Drops to 15 fps on the monitor it is showing, 1 fps when completely covered, and stops when minimized.
 - **Plain settings**: keeps the chosen monitor, placement, maximized state, and Always on Top in `monpeek.ini` beside `monpeek.exe`.
 - **Minimal footprint**: links only `gdi32` and `user32` (other Windows components, such as Direct3D, are loaded at run time), PerMonitorV2 DPI aware, no installer, no background service, no network imports.
@@ -68,7 +69,7 @@ Captured on a single-monitor Windows 11 environment (so MonPeek mirrors its own 
 
 ## Status
 
-Initial standalone split from RubraBox. Builds warning-clean with MinGW-w64 GCC; geometry is covered by `tests/test_monpeek.c` on the host, and window behavior is checked automatically on a Windows 11 virtual machine. The test VM has a single virtual monitor, so forwarding clicks to a second monitor has not yet been verified automatically.
+Initial standalone split from RubraBox. Builds warning-clean with MinGW-w64 GCC; geometry is covered by `tests/test_monpeek.c` on the host, and window behavior is checked automatically on a Windows 11 virtual machine. Clicks forwarded to a second monitor are checked there with two virtual monitors.
 
 ## Build
 

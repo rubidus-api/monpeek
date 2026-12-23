@@ -687,7 +687,7 @@ static void mp_gdi_frame(MpRender *r)
             mp_gdi_bar(g->dc, &bars[2], cross.color);
             mp_gdi_bar(g->dc, &bars[3], cross.color);
         }
-        BitBlt(out, 0, 0, r->v.client_w, r->v.client_h, g->dc, 0, 0, SRCCOPY);
+        BitBlt(out, 0, r->v.top, r->v.client_w, r->v.client_h, g->dc, 0, 0, SRCCOPY);
         GdiFlush();
         mp_gdi_sample(g);
         mp_drew(r, 0, &cross);
@@ -820,7 +820,8 @@ MpRender *mp_render_start(HWND parent, HWND view)
 
 static BOOL mp_render_view_same(const MpRenderView *a, const MpRenderView *b)
 {
-    return !lstrcmpW(a->device, b->device) && EqualRect(&a->monitor, &b->monitor) && a->client_w == b->client_w &&
+    return !lstrcmpW(a->device, b->device) && EqualRect(&a->monitor, &b->monitor) && a->top == b->top &&
+           a->client_w == b->client_w &&
            a->client_h == b->client_h && a->dpi == b->dpi && a->visible == b->visible && a->covered == b->covered &&
            a->on_shown_monitor == b->on_shown_monitor;
 }

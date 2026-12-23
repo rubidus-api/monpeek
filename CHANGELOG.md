@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [v0.3.1] - 2026-12-23
+
+### Added
+- A line above the preview that says what the pointer is doing: that a click moves it to the shown monitor, and, in amber once it is there, that the real pointer is on that monitor and which way to move the mouse to come back.
+
+### Changed
+- The released file name now carries the version, for example `monpeek-v0.3.1.exe`. Settings stay in `monpeek.ini` in the same folder, so a newer version put there keeps them.
+
 ## [v0.3.0] - 2026-12-23
 
 ### Added

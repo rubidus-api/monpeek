@@ -185,6 +185,14 @@ int main(void)
            "menu_label: no dangling ampersand on truncation");
     expect(mp_sanitize_menu_label_w(NULL, lbl, 4) == 0 && lbl[0] == L'\0', "menu_label: NULL src");
 
+    /* Which way to move the pointer from one monitor back to another. */
+    MpRect home = rect(0, 0, 1920, 1080);
+    expect(mp_way_to(rect(1920, 0, 3840, 1080), home) == MP_WAY_LEFT, "way: from the right, go left");
+    expect(mp_way_to(rect(-1280, 300, 0, 1324), home) == MP_WAY_RIGHT, "way: from the left, go right");
+    expect(mp_way_to(rect(100, 1080, 2020, 2160), home) == MP_WAY_UP, "way: from below, go up");
+    expect(mp_way_to(rect(0, -1080, 1920, 0), home) == MP_WAY_DOWN, "way: from above, go down");
+    expect(mp_way_to(home, home) == MP_WAY_NONE, "way: same monitor");
+
     /* Frame pacing. */
     expect(mp_frame_interval_ms(0, 0, 0, 1) == -1 && mp_frame_interval_ms(0, 1, 1, 0) == -1, "pacing: hidden is idle");
     expect(mp_frame_interval_ms(1, 1, 1, 1) == 1000 && mp_frame_interval_ms(1, 1, 0, 0) == 1000, "pacing: covered 1 fps");

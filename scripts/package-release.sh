@@ -1,5 +1,5 @@
 #!/bin/sh
-# Stage built monpeek.exe into dist/ and print its SHA-256 checksum.
+# Stage the built monpeek.exe as dist/monpeek-<version>.exe and print its SHA-256 checksum.
 # Usage: sh scripts/package-release.sh [dist-dir]
 set -eu
 
@@ -7,7 +7,8 @@ root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 DIST=${1:-dist}
-EXE="$DIST/monpeek.exe"
+VERSION=$(tr -d '\r\n' < VER.txt)
+EXE="$DIST/monpeek-$VERSION.exe"
 BUILT=build-mingw/monpeek.exe
 
 if [ -f "$BUILT" ]; then
@@ -23,4 +24,4 @@ sh scripts/verify-release.sh "$DIST"
 
 echo
 echo "--- checksum for the release notes ---"
-printf 'monpeek.exe  SHA-256  %s\n' "$(sha256sum "$EXE" | cut -d' ' -f1)"
+printf '%s  SHA-256  %s\n' "$(basename "$EXE")" "$(sha256sum "$EXE" | cut -d' ' -f1)"

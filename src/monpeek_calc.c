@@ -175,3 +175,16 @@ float mp_sample_spread(int32_t view, int32_t src)
         return 0.0f;
     return 1.0f - (float)view / (float)src;
 }
+
+int mp_way_to(MpRect from, MpRect to)
+{
+    if (to.right <= from.left)
+        return MP_WAY_LEFT;
+    if (to.left >= from.right)
+        return MP_WAY_RIGHT;
+    if (to.bottom <= from.top)
+        return MP_WAY_UP;
+    if (to.top >= from.bottom)
+        return MP_WAY_DOWN;
+    return MP_WAY_NONE;
+}

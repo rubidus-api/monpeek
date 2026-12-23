@@ -55,7 +55,9 @@ static const WCHAR mp_help_en[] =
     L"1. Set Windows to extend the desktop to the other monitor.\r\n"
     L"2. Right-click MonPeek's title bar and pick the monitor to show.\r\n"
     L"3. Click in the preview. The mouse pointer jumps to that spot on the other monitor and clicks there.\r\n"
-    L"4. Keep moving the mouse while watching the crosshair in the preview.\r\n\r\n"
+    L"4. Keep moving the mouse while watching the crosshair in the preview.\r\n"
+    L"5. The real pointer is now on the other monitor; the crosshair only shows where. To come back, keep moving the "
+    L"mouse the way the line above the preview says.\r\n\r\n"
     L"[Crosshair colors]\r\n"
     L"Red: no button. Green: left button. Blue: right button. Yellow: middle button.\r\n\r\n"
     L"[Menu and keys]\r\n"
@@ -64,7 +66,7 @@ static const WCHAR mp_help_en[] =
     L"[Good to know]\r\n"
     L"Clicks do nothing while MonPeek is on the monitor it is showing. Move it to another monitor.\r\n"
     L"Copy-protected video may look black, because Windows blocks its capture.\r\n"
-    L"Settings are kept in monpeek.ini next to monpeek.exe.";
+    L"Settings are kept in monpeek.ini, in the same folder as the program.";
 
 static const WCHAR mp_help_ko[] =
     L"다른 모니터의 화면을 실시간으로 보여 주는 프로그램입니다. 메인 모니터만 보면서 프로젝터, TV, 서브 모니터를 "
@@ -73,7 +75,9 @@ static const WCHAR mp_help_ko[] =
     L"1. Windows 디스플레이 설정에서 다른 모니터를 '확장'으로 연결합니다.\r\n"
     L"2. MonPeek 제목줄을 오른쪽 클릭해 보여 줄 모니터를 고릅니다.\r\n"
     L"3. 미리보기를 클릭하면 마우스 포인터가 그 모니터의 같은 위치로 이동해 클릭합니다.\r\n"
-    L"4. 이어서 미리보기의 십자 표시를 보면서 마우스를 움직이면 됩니다.\r\n\r\n"
+    L"4. 이어서 미리보기의 십자 표시를 보면서 마우스를 움직이면 됩니다.\r\n"
+    L"5. 이때 실제 커서는 다른 모니터에 있고, 십자는 그 위치만 보여 줍니다. 돌아오려면 미리보기 위쪽 안내줄에 나온 "
+    L"방향으로 마우스를 계속 움직이세요.\r\n\r\n"
     L"[십자 표시 색]\r\n"
     L"빨강: 버튼을 누르지 않음, 초록: 왼쪽 버튼, 파랑: 오른쪽 버튼, 노랑: 가운데 버튼\r\n\r\n"
     L"[메뉴와 단축키]\r\n"
@@ -82,9 +86,9 @@ static const WCHAR mp_help_ko[] =
     L"[알아 두기]\r\n"
     L"MonPeek 창이 보여 주는 모니터 위에 있으면 클릭해도 동작하지 않습니다. 창을 다른 모니터로 옮겨 주세요.\r\n"
     L"저작권 보호 영상은 Windows가 캡처를 막아 검게 보일 수 있습니다.\r\n"
-    L"설정은 monpeek.exe와 같은 폴더의 monpeek.ini에 저장됩니다.";
+    L"설정은 실행 파일과 같은 폴더의 monpeek.ini에 저장됩니다.";
 
-static BOOL mp_help_korean(void)
+BOOL mp_ui_korean(void)
 {
 #ifdef MP_HELP_ENGLISH
     return FALSE; /* test builds only */
@@ -245,7 +249,7 @@ static BOOL mp_help_create(HWND hwnd)
     if (!help)
         return FALSE;
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)help); /* freed in WM_NCDESTROY */
-    help->korean = mp_help_korean();
+    help->korean = mp_ui_korean();
 
     WCHAR version[32] = L"", name[64];
     LoadStringW((HINSTANCE)GetWindowLongPtrW(hwnd, GWLP_HINSTANCE), MP_IDS_VERSION, version, ARRAYSIZE(version));
@@ -401,7 +405,7 @@ void mp_help_show(HWND owner)
     y = max(mi.rcWork.top, min(y, mi.rcWork.bottom - h));
 
     DWORD top = (DWORD)GetWindowLongPtrW(owner, GWL_EXSTYLE) & WS_EX_TOPMOST;
-    BOOL korean = mp_help_korean();
+    BOOL korean = mp_ui_korean();
     hwnd = CreateWindowExW(top, MP_HELP_CLASS, korean ? L"MonPeek 도움말" : L"MonPeek Help",
                            (WS_OVERLAPPEDWINDOW & ~WS_MINIMIZEBOX) | WS_CLIPCHILDREN, x, y, w, h, owner, NULL, inst, NULL);
     if (!hwnd)

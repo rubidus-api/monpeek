@@ -6,7 +6,7 @@
 /* The preview renderer: one thread that captures the shown monitor and draws it.
  *
  * Preferred path: DXGI Desktop Duplication, scaled by Direct3D 11 and presented
- * to `view`, a child window covering the client area. Fallback path: GDI, drawn
+ * to `view`, a child window covering the preview area. Fallback path: GDI, drawn
  * on `parent` with the child hidden. A flip-model swap chain and GDI cannot
  * share one window, hence the child. Both DLLs are Windows components, loaded
  * from System32 at run time. */
@@ -20,7 +20,8 @@ typedef struct MpRender MpRender;
 typedef struct {
     WCHAR device[CCHDEVICENAME]; /* GDI name of the shown monitor; empty = none */
     RECT monitor;
-    int client_w, client_h;
+    int top;                /* where the preview area starts in the parent's client area */
+    int client_w, client_h; /* size of the preview area */
     UINT dpi;
     BOOL visible;          /* shown and not minimized */
     BOOL covered;          /* fully behind other windows */

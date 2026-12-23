@@ -6,7 +6,8 @@
  * right or middle button is down). Clicking another monitor's preview jumps
  * the real pointer to the same physical pixel and clicks without activating
  * MonPeek (MA_NOACTIVATE), while the preview keeps drawing the live crosshair.
- * When this window sits on the monitor shown, clicks do nothing. Right-click
+ * When this window sits on the monitor shown, clicks do nothing. A line above
+ * the preview says which case applies and how to bring the pointer back. Right-click
  * the title bar (or press Shift+F10) to pick a monitor, toggle Always on Top,
  * read the help (also F1), or exit.
  *
@@ -35,6 +36,7 @@
 
 #include "monpeek_calc.h"
 #include "monpeek_help.h"
+#include "monpeek_notice.h"
 #include "monpeek_render.h"
 #include "monpeek_util.h"
 
@@ -85,6 +87,7 @@ typedef struct {
     unsigned int forwarded_buttons;
     HWND view; /* child the GPU renderer presents to; hidden under GDI */
     MpRender *render;
+    MpNoticeLine notice;
     BOOL cleaned_up;
 } MpApp;
 
@@ -141,6 +144,7 @@ static void mp_app_cleanup(MpApp *app)
     if (!app || app->cleaned_up)
         return;
     app->cleaned_up = TRUE;
+    mp_notice_free(&app->notice);
     if (app->ini_path) {
         HANDLE heap = GetProcessHeap();
         if (heap)
@@ -434,13 +438,14 @@ static void mp_update_title(HWND hwnd, const MpApp *app)
 
 /* ---- the monitor's shape ------------------------------------------------- */
 
+/* Everything around the preview: the window frame and the notice line. */
 static void mp_frame_size(HWND hwnd, int32_t *fw, int32_t *fh)
 {
     RECT r = {0, 0, 0, 0};
     AdjustWindowRectExForDpi(&r, (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE), FALSE,
                              (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE), mp_window_dpi(hwnd));
     *fw = (int32_t)((int64_t)r.right - (int64_t)r.left);
-    *fh = (int32_t)((int64_t)r.bottom - (int64_t)r.top);
+    *fh = (int32_t)((int64_t)r.bottom - (int64_t)r.top) + mp_notice_height(mp_window_dpi(hwnd));
 }
 
 static BOOL mp_shape(HWND hwnd, const MpApp *app, int lead, int32_t *cx, int32_t *cy)
@@ -484,6 +489,7 @@ static void mp_apply_shape(HWND hwnd, const MpApp *app)
 }
 
 static void mp_sync_render(HWND hwnd, const MpApp *app);
+static void mp_update_notice(HWND hwnd, MpApp *app);
 
 static void mp_select(HWND hwnd, MpApp *app, int idx)
 {
@@ -494,6 +500,7 @@ static void mp_select(HWND hwnd, MpApp *app, int idx)
     lstrcpynW(app->selected_device, app->monitors[idx].device, (int)MP_COUNT(app->selected_device));
     mp_ini_write_str(app, L"monitor", app->selected_device);
     mp_update_title(hwnd, app);
+    mp_update_notice(hwnd, app);
     mp_apply_shape(hwnd, app);
     mp_sync_render(hwnd, app);
 }
@@ -522,6 +529,15 @@ static MpRect mp_rect(RECT r)
     return x;
 }
 
+/* The client area below the notice line. */
+static BOOL mp_preview_area(HWND hwnd, RECT *area)
+{
+    if (!GetClientRect(hwnd, area))
+        return FALSE;
+    area->top = min((LONG)mp_notice_height(mp_window_dpi(hwnd)), area->bottom);
+    return TRUE;
+}
+
 /* Single source of truth for the preview rectangle used by painting and both
  * coordinate mappings. */
 static BOOL mp_view_rect(HWND hwnd, const MpApp *app, MpRect *view)
@@ -530,7 +546,7 @@ static BOOL mp_view_rect(HWND hwnd, const MpApp *app, MpRect *view)
     if (!sel || !view)
         return FALSE;
     RECT client = {0, 0, 0, 0};
-    if (!GetClientRect(hwnd, &client))
+    if (!mp_preview_area(hwnd, &client))
         return FALSE;
     RECT mon = sel->rc;
     int64_t mw = (int64_t)mon.right - (int64_t)mon.left;
@@ -573,9 +589,10 @@ static void mp_sync_render(HWND hwnd, const MpApp *app)
     MpRenderView v;
     ZeroMemory(&v, sizeof(v));
     RECT client = {0, 0, 0, 0};
-    v.visible = IsWindowVisible(hwnd) && !IsIconic(hwnd) && GetClientRect(hwnd, &client);
+    v.visible = IsWindowVisible(hwnd) && !IsIconic(hwnd) && mp_preview_area(hwnd, &client);
     v.client_w = client.right;
-    v.client_h = client.bottom;
+    v.top = client.top;
+    v.client_h = client.bottom - client.top;
     v.covered = v.visible && mp_is_covered(hwnd);
     v.dpi = mp_window_dpi(hwnd);
     const MpMonitor *sel = mp_selected_monitor(app);
@@ -588,6 +605,35 @@ static void mp_sync_render(HWND hwnd, const MpApp *app)
         v.on_shown_monitor = IntersectRect(&both, &client, &sel->rc);
     }
     mp_render_update(app->render, &v);
+}
+
+static void mp_update_notice(HWND hwnd, MpApp *app)
+{
+    MpNotice n = {MP_NOTICE_NONE, 0, MP_WAY_NONE};
+    const MpMonitor *sel = mp_selected_monitor(app);
+    HMONITOR own = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    POINT pt = {0, 0};
+    if (sel) {
+        n.number = app->selected + 1;
+        if (own == sel->handle) {
+            n.kind = MP_NOTICE_OWN;
+        } else if (GetCursorPos(&pt) && PtInRect(&sel->rc, pt)) {
+            n.kind = MP_NOTICE_AWAY;
+            MONITORINFO mi;
+            ZeroMemory(&mi, sizeof(mi));
+            mi.cbSize = sizeof(mi);
+            if (GetMonitorInfoW(own, &mi))
+                n.way = mp_way_to(mp_rect(sel->rc), mp_rect(mi.rcMonitor));
+        } else {
+            n.kind = MP_NOTICE_CLICK;
+        }
+    }
+    if (!mp_notice_set(&app->notice, n))
+        return;
+    RECT line = {0, 0, 0, 0};
+    GetClientRect(hwnd, &line);
+    line.bottom = mp_notice_height(mp_window_dpi(hwnd));
+    InvalidateRect(hwnd, &line, FALSE);
 }
 
 static LRESULT CALLBACK mp_view_proc(HWND hwnd, UINT msg, WPARAM w_param, LPARAM l_param)
@@ -831,8 +877,10 @@ static LRESULT CALLBACK mp_wnd_proc(HWND hwnd, UINT msg, WPARAM w_param, LPARAM 
         return 0;
     }
     case WM_TIMER:
-        if (w_param == MP_TIMER_REFRESH)
+        if (w_param == MP_TIMER_REFRESH) {
             mp_sync_render(hwnd, app);
+            mp_update_notice(hwnd, app);
+        }
         return 0;
     case WM_HELP: /* F1 */
         mp_help_show(hwnd);
@@ -910,9 +958,12 @@ static LRESULT CALLBACK mp_wnd_proc(HWND hwnd, UINT msg, WPARAM w_param, LPARAM 
         break;
     }
     case WM_SIZE:
-        if (w_param != SIZE_MINIMIZED)
-            SetWindowPos(app->view, NULL, 0, 0, LOWORD(l_param), HIWORD(l_param),
-                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if (w_param != SIZE_MINIMIZED) {
+            RECT line = {0, 0, LOWORD(l_param), min(mp_notice_height(mp_window_dpi(hwnd)), (int)HIWORD(l_param))};
+            SetWindowPos(app->view, NULL, 0, line.bottom, line.right, HIWORD(l_param) - line.bottom,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            InvalidateRect(hwnd, &line, FALSE); /* centred, and worded to fit the width */
+        }
         mp_sync_render(hwnd, app);
         return 0;
     case WM_ERASEBKGND:
@@ -922,6 +973,10 @@ static LRESULT CALLBACK mp_wnd_proc(HWND hwnd, UINT msg, WPARAM w_param, LPARAM 
         HDC hdc = BeginPaint(hwnd, &ps);
         if (!mp_render_has_frame(app->render))
             FillRect(hdc, &ps.rcPaint, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        RECT line = {0, 0, 0, 0};
+        GetClientRect(hwnd, &line);
+        line.bottom = mp_notice_height(mp_window_dpi(hwnd));
+        mp_notice_paint(&app->notice, hdc, line, mp_window_dpi(hwnd));
         EndPaint(hwnd, &ps);
         mp_render_redraw(app->render);
         return 0;
@@ -1058,6 +1113,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, PWSTR cmd_line, int show
         SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 
     mp_sync_render(hwnd, &app);
+    mp_update_notice(hwnd, &app);
 
     MSG m;
     ZeroMemory(&m, sizeof(m));

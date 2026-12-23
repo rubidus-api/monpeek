@@ -1,5 +1,5 @@
 #!/bin/sh
-# Verify that dist/monpeek.exe exists, carries VER.txt, enables PE mitigations
+# Verify that dist/monpeek-<version>.exe exists, carries VER.txt, enables PE mitigations
 # (HIGH_ENTROPY_VA | DYNAMIC_BASE | NX_COMPAT), and imports only the allowed
 # non-network system DLLs.
 # Usage: sh scripts/verify-release.sh [dist-dir]
@@ -10,7 +10,7 @@ cd "$root"
 
 DIST=${1:-dist}
 VERSION=$(tr -d '\r\n' < VER.txt)
-EXE="$DIST/monpeek.exe"
+EXE="$DIST/monpeek-$VERSION.exe"
 
 fail() {
     echo "verify-release: $1" >&2
