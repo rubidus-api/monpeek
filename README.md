@@ -6,7 +6,7 @@
 
 **v0.3.1** (2026-12-23) · **[Download monpeek-v0.3.1.exe (Windows 11 64-bit, 128 KB)](https://github.com/rubidus-api/monpeek/releases/download/v0.3.1/monpeek-v0.3.1.exe)** · [Docs (Pages)](https://rubidus-api.github.io/monpeek/en/) · [All releases](https://github.com/rubidus-api/monpeek/releases)
 
-> MonPeek is distributed exclusively as a single standalone `.exe` (`monpeek.exe`) — no installer or MSI. Download and run it directly.
+> MonPeek is distributed exclusively as a single standalone `.exe` — no installer or MSI. Download and run it directly.
 
 ## Background
 
@@ -42,11 +42,11 @@ Captured on a single-monitor Windows 11 environment (so MonPeek mirrors its own 
 
 **[Download monpeek-v0.3.1.exe — v0.3.1, 128 KB](https://github.com/rubidus-api/monpeek/releases/download/v0.3.1/monpeek-v0.3.1.exe)** · [All releases](https://github.com/rubidus-api/monpeek/releases)
 
-**MonPeek is distributed exclusively as a single standalone `.exe` (`monpeek.exe`) with no installer or MSI.** It runs directly on Windows 11 or later, 64-bit. The file is unsigned, so each release lists its SHA-256; verify it in PowerShell with `Get-FileHash .\monpeek-v0.3.1.exe -Algorithm SHA256`.
+**MonPeek is distributed exclusively as a single standalone `.exe` with no installer or MSI.** It runs directly on Windows 11 or later, 64-bit. The file is unsigned, so each release lists its SHA-256; verify it in PowerShell with `Get-FileHash .\monpeek-v0.3.1.exe -Algorithm SHA256`.
 
 ## Quick start
 
-1. Connect a secondary monitor such as a projector or TV to your laptop (in extended display mode) and run `monpeek.exe`. It opens as a normal window showing the last monitor you chose, or the first monitor the window is not on.
+1. Connect a secondary monitor such as a projector or TV to your laptop (in extended display mode) and run the downloaded file. It opens as a normal window showing the last monitor you chose, or the first monitor the window is not on.
 2. Right-click the title bar (or press `Shift + F10` / the menu key) to pick the projector or monitor to show, toggle **Always on Top**, open **Help** (also `F1`), or **Exit**.
 3. Click the spot you want to operate inside the preview to immediately jump the real mouse pointer to that position on the target monitor and click there. Keep steering the mouse while watching the live crosshair inside the preview to control PowerPoint or other windows; when done, move the mouse back to your main monitor as usual.
 
@@ -58,7 +58,7 @@ Captured on a single-monitor Windows 11 environment (so MonPeek mirrors its own 
 - **Click-to-jump pointer control**: clicking a preview of another monitor immediately moves the real pointer to the same physical pixel and clicks without activating MonPeek (`MA_NOACTIVATE`). Because the preview keeps showing the live crosshair, subsequent mouse movement feels like steering the pointer inside the preview window to control a projector or secondary screen. When MonPeek sits on the monitor it shows, clicks do nothing.
 - **Pointer guide**: a line above the preview tells you that a click moves the pointer to the other monitor. While the pointer is there the line turns amber and says which way to move the mouse to come back.
 - **Smooth live preview**: captures and scales on the GPU at the display's own refresh rate, drawing only when something changes. Falls back to GDI at up to 30 fps where GPU capture is unavailable. Drops to 15 fps on the monitor it is showing, 1 fps when completely covered, and stops when minimized.
-- **Plain settings**: keeps the chosen monitor, placement, maximized state, and Always on Top in `monpeek.ini` beside `monpeek.exe`.
+- **Plain settings**: keeps the chosen monitor, placement, maximized state, and Always on Top in `monpeek.ini` beside the program.
 - **Minimal footprint**: links only `gdi32` and `user32` (other Windows components, such as Direct3D, are loaded at run time), PerMonitorV2 DPI aware, no installer, no background service, no network imports.
 
 ## What it does not do
