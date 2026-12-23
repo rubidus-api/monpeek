@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [v0.3.0] - 2026-12-23
+
+### Added
+- Help window, from Help in the title bar menu or `F1`: version, copyright, Copy and Open buttons for the homepage and GitHub, and short instructions in Korean or English.
+
+### Changed
+- The preview now captures and scales on the GPU (DXGI Desktop Duplication and Direct3D 11) at the display's refresh rate instead of at most 10 fps, so video on the shown monitor plays smoothly. Where GPU capture is unavailable it falls back to GDI at up to 30 fps.
+- Capture and drawing run on their own thread, so a busy display no longer slows moving, resizing, or clicking the window.
+
 ## [v0.2.0] - 2026-12-22
 
 ### Added

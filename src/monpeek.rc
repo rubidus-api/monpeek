@@ -1,5 +1,7 @@
 #include <winver.h>
 
+#include "monpeek_help.h"
+
 /* MonPeek resources. Version is passed in from VER.txt by Makefile / build.bat. */
 #ifndef MP_RC_VER_MAJOR
 #define MP_RC_VER_MAJOR 0
@@ -18,6 +20,11 @@
 
 1 ICON "monpeek.ico"
 1 24 "monpeek.manifest"
+
+STRINGTABLE
+BEGIN
+    MP_IDS_VERSION, MP_RC_VERSION_STR
+END
 
 1 VERSIONINFO
 FILEVERSION MP_RC_VER_MAJOR, MP_RC_VER_MINOR, MP_RC_VER_PATCH, 0

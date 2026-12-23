@@ -25,13 +25,16 @@ VER_PATCH := $(word 3,$(subst ., ,$(VER_CORE)))
 WARNING_FLAGS := -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Wformat=2 -Wdouble-promotion \
                  -Wconversion -Wlogical-op -Wstrict-prototypes -Wno-unused-parameter
 
+# EXTRA=-DMP_BENCH exposes frame counts to ops/scripts/win/bench.ps1; never set for a release.
+EXTRA ?=
+
 RELEASE_FLAGS := -O3 -flto=auto -s -DNDEBUG
 DEBUG_FLAGS   := -g -O0 -DDEBUG
 
 WIN_FLAGS := -mwindows -municode -static -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va
 LIBS := -lgdi32 -luser32
 
-SRC := src/monpeek.c src/monpeek_calc.c src/monpeek_util.c
+SRC := src/monpeek.c src/monpeek_calc.c src/monpeek_util.c src/monpeek_render.c src/monpeek_help.c
 RES := $(OUT)/monpeek_res.o
 
 RC_VER_FLAGS := -DMP_RC_VER_MAJOR=$(VER_MAJOR) -DMP_RC_VER_MINOR=$(VER_MINOR) -DMP_RC_VER_PATCH=$(VER_PATCH) \
@@ -50,11 +53,11 @@ release: $(EXE)
 debug: MODE_FLAGS := $(DEBUG_FLAGS)
 debug: $(EXE)
 
-$(RES): src/monpeek.rc src/monpeek.manifest src/monpeek.ico VER.txt | $(OUT)
+$(RES): src/monpeek.rc src/monpeek_help.h src/monpeek.manifest src/monpeek.ico VER.txt | $(OUT)
 	$(WINDRES) src/monpeek.rc -O coff -o $@ $(RC_VER_FLAGS)
 
-$(EXE): $(SRC) src/monpeek_calc.h src/monpeek_util.h $(RES) | $(OUT)
-	$(CC) -o $@ $(SRC) $(RES) $(WARNING_FLAGS) $(MODE_FLAGS) $(WIN_FLAGS) $(LIBS)
+$(EXE): $(SRC) src/monpeek_calc.h src/monpeek_util.h src/monpeek_render.h src/monpeek_help.h $(RES) | $(OUT)
+	$(CC) -o $@ $(SRC) $(RES) $(WARNING_FLAGS) $(MODE_FLAGS) $(EXTRA) $(WIN_FLAGS) $(LIBS)
 	@echo "build: OK ($@ $(VERSION_STRING))"
 
 $(OUT):

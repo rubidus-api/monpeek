@@ -142,3 +142,36 @@ void mp_keep_ratio(int32_t src_w, int32_t src_h, int lead, int32_t min_w, int32_
     *w = cw;
     *h = ch;
 }
+
+int mp_frame_interval_ms(int visible, int covered, int on_shown_monitor, int gpu)
+{
+    if (!visible)
+        return -1;
+    if (covered)
+        return 1000;
+    if (on_shown_monitor)
+        return 66;
+    return gpu ? 0 : 33;
+}
+
+void mp_rotation_uv(int rotation, float m[4], float off[2])
+{
+    static const float table[4][6] = {
+        {1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f},   /* identity */
+        {0.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f},  /* 90 */
+        {-1.0f, 0.0f, 0.0f, -1.0f, 1.0f, 1.0f}, /* 180 */
+        {0.0f, -1.0f, 1.0f, 0.0f, 1.0f, 0.0f},  /* 270 */
+    };
+    int row = (rotation >= 2 && rotation <= 4) ? rotation - 1 : 0;
+    for (int i = 0; i < 4; ++i)
+        m[i] = table[row][i];
+    off[0] = table[row][4];
+    off[1] = table[row][5];
+}
+
+float mp_sample_spread(int32_t view, int32_t src)
+{
+    if (view <= 0 || src <= 0 || view >= src)
+        return 0.0f;
+    return 1.0f - (float)view / (float)src;
+}

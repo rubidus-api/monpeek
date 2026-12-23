@@ -42,4 +42,18 @@ enum { MP_LEAD_FIT = 0, MP_LEAD_WIDTH = 1, MP_LEAD_HEIGHT = 2 };
  * An empty source or NULL w/h leaves the size alone. */
 void mp_keep_ratio(int32_t src_w, int32_t src_h, int lead, int32_t min_w, int32_t min_h, int32_t *w, int32_t *h);
 
+/* Milliseconds between frames: -1 draws nothing (hidden or minimized), 0 follows
+ * the display. A window on the monitor it shows is capped, since each frame it
+ * presents changes that monitor again. */
+int mp_frame_interval_ms(int visible, int covered, int on_shown_monitor, int gpu);
+
+/* Maps desktop coordinates (u, v in 0..1) into the captured image, which is
+ * stored unrotated: x = m[0]*u + m[1]*v + off[0], y = m[2]*u + m[3]*v + off[1].
+ * rotation is a DXGI_MODE_ROTATION value; unknown ones mean no rotation. */
+void mp_rotation_uv(int rotation, float m[4], float off[2]);
+
+/* How much of a preview pixel the scaler's samples span along one axis. Bilinear
+ * sampling already covers one source pixel, so this is 0 at 1:1 and above. */
+float mp_sample_spread(int32_t view, int32_t src);
+
 #endif /* MONPEEK_CALC_H */

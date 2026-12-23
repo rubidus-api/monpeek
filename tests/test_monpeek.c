@@ -38,6 +38,12 @@ static int rect_is(MpRect a, int32_t l, int32_t t, int32_t r, int32_t b)
     return a.left == l && a.top == t && a.right == r && a.bottom == b;
 }
 
+static int near_f(float a, float b)
+{
+    float d = a - b;
+    return d < 0.0001f && d > -0.0001f;
+}
+
 int main(void)
 {
     MpPoint out;
@@ -178,6 +184,30 @@ int main(void)
     expect(mp_sanitize_menu_label_w(L"ab&", lbl, 4) == 2 && wcscmp(lbl, L"ab") == 0,
            "menu_label: no dangling ampersand on truncation");
     expect(mp_sanitize_menu_label_w(NULL, lbl, 4) == 0 && lbl[0] == L'\0', "menu_label: NULL src");
+
+    /* Frame pacing. */
+    expect(mp_frame_interval_ms(0, 0, 0, 1) == -1 && mp_frame_interval_ms(0, 1, 1, 0) == -1, "pacing: hidden is idle");
+    expect(mp_frame_interval_ms(1, 1, 1, 1) == 1000 && mp_frame_interval_ms(1, 1, 0, 0) == 1000, "pacing: covered 1 fps");
+    expect(mp_frame_interval_ms(1, 0, 1, 1) == 66 && mp_frame_interval_ms(1, 0, 1, 0) == 66,
+           "pacing: a window on its own monitor is capped");
+    expect(mp_frame_interval_ms(1, 0, 0, 1) == 0, "pacing: GPU follows the display");
+    expect(mp_frame_interval_ms(1, 0, 0, 0) == 33, "pacing: GDI 30 fps");
+
+    /* Where the desktop's top-left and top-right corners sit in the captured image. */
+    static const struct {
+        int rotation;
+        float tl_x, tl_y, tr_x, tr_y;
+    } rot[] = {{0, 0, 0, 1, 0}, {1, 0, 0, 1, 0}, {2, 0, 1, 0, 0}, {3, 1, 1, 0, 1}, {4, 1, 0, 1, 1}};
+    for (size_t i = 0; i < sizeof(rot) / sizeof(rot[0]); ++i) {
+        float m[4], off[2];
+        mp_rotation_uv(rot[i].rotation, m, off);
+        expect(near_f(off[0], rot[i].tl_x) && near_f(off[1], rot[i].tl_y) && near_f(m[0] + off[0], rot[i].tr_x) &&
+                   near_f(m[2] + off[1], rot[i].tr_y),
+               "rotation: corners");
+    }
+    expect(near_f(mp_sample_spread(640, 1920), 2.0f / 3.0f) && near_f(mp_sample_spread(1920, 1920), 0.0f) &&
+               near_f(mp_sample_spread(3000, 1920), 0.0f) && near_f(mp_sample_spread(10, 0), 0.0f),
+           "sample spread");
 
     if (failures) {
         printf("test_monpeek: %d failure(s)\n", failures);

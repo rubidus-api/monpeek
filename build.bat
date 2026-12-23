@@ -57,7 +57,7 @@ taskkill /f /im monpeek.exe >nul 2>&1
 
 echo Building monpeek [%MODE%] [Version !VERSION_STRING!] using GCC...
 windres src\monpeek.rc -O coff -o monpeek_res.o -DMP_RC_VER_MAJOR=!VER_MAJOR! -DMP_RC_VER_MINOR=!VER_MINOR! -DMP_RC_VER_PATCH=!VER_PATCH! -DMP_RC_VER_MINOR_STR=!VER_MINOR! -DMP_RC_VER_PATCH_STR=!VER_PATCH!
-gcc src\monpeek.c src\monpeek_calc.c src\monpeek_util.c monpeek_res.o -o monpeek.exe %FLAGS% -mwindows -municode -static -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va -lgdi32 -luser32
+gcc src\monpeek.c src\monpeek_calc.c src\monpeek_util.c src\monpeek_render.c src\monpeek_help.c monpeek_res.o -o monpeek.exe %FLAGS% -mwindows -municode -static -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va -lgdi32 -luser32
 set BUILD_RESULT=%errorlevel%
 if exist monpeek_res.o del monpeek_res.o
 

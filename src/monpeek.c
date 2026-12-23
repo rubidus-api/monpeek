@@ -8,7 +8,7 @@
  * MonPeek (MA_NOACTIVATE), while the preview keeps drawing the live crosshair.
  * When this window sits on the monitor shown, clicks do nothing. Right-click
  * the title bar (or press Shift+F10) to pick a monitor, toggle Always on Top,
- * or exit.
+ * read the help (also F1), or exit.
  *
  * Settings (chosen monitor, window placement, maximized state, Always on Top)
  * are kept in monpeek.ini beside monpeek.exe. */
@@ -34,9 +34,12 @@
 #include <windowsx.h>
 
 #include "monpeek_calc.h"
+#include "monpeek_help.h"
+#include "monpeek_render.h"
 #include "monpeek_util.h"
 
 #define MP_CLASS L"monpeek_main_class"
+#define MP_VIEW_CLASS L"monpeek_view_class"
 #define MP_TITLE L"MonPeek"
 #define MP_HINT L"(right-click title bar for menu)"
 #define MP_INI_SECTION L"monpeek"
@@ -45,19 +48,12 @@
 #define MP_TIMER_REFRESH 1
 #define MP_CMD_EXIT 0x10
 #define MP_CMD_TOPMOST 0x11
+#define MP_CMD_HELP 0x12
+#define MP_WM_OPEN_HELP (WM_APP + 2) /* WM_APP + 1 is MP_WM_RENDER_MODE */
 #define MP_CMD_MONITOR 0x100 /* + monitor snapshot index */
 #define MP_MIN_CW 160        /* smallest client size, before the monitor's shape */
 #define MP_MIN_CH 90
 #define MP_COUNT(a) (sizeof(a) / sizeof((a)[0]))
-
-enum {
-    MP_PEN_BACK = 0,
-    MP_PEN_RED = 1,
-    MP_PEN_GREEN = 2,
-    MP_PEN_BLUE = 3,
-    MP_PEN_YELLOW = 4,
-    MP_PEN_COUNT = 5
-};
 
 enum {
     MP_BTN_LEFT = 1u << 0,
@@ -86,14 +82,9 @@ typedef struct {
     int selected;
     WCHAR selected_device[CCHDEVICENAME];
     WCHAR *ini_path; /* NULL disables INI I/O (never passes a bare filename to %WINDIR%) */
-    int preview_tick;
     unsigned int forwarded_buttons;
-    HDC buffer_dc;
-    HBITMAP buffer_bmp;
-    HBITMAP buffer_old;
-    int buffer_w;
-    int buffer_h;
-    HPEN pens[MP_PEN_COUNT];
+    HWND view; /* child the GPU renderer presents to; hidden under GDI */
+    MpRender *render;
     BOOL cleaned_up;
 } MpApp;
 
@@ -113,11 +104,6 @@ static BOOL mp_fmt_ok(WCHAR *buf, size_t cap, int written)
         return FALSE;
     }
     return TRUE;
-}
-
-static BOOL mp_gdi_obj_ok(HGDIOBJ obj)
-{
-    return obj != NULL && obj != LongToHandle((LONG)-1);
 }
 
 static UINT mp_window_dpi(HWND hwnd)
@@ -150,44 +136,11 @@ static const WCHAR *mp_monitor_name(const MpApp *app, int idx)
 
 /* ---- resource cleanup ---------------------------------------------------- */
 
-static void mp_free_buffer(MpApp *app)
-{
-    if (!app)
-        return;
-    if (app->buffer_dc) {
-        if (mp_gdi_obj_ok(app->buffer_old))
-            SelectObject(app->buffer_dc, app->buffer_old);
-        DeleteDC(app->buffer_dc);
-        app->buffer_dc = NULL;
-    }
-    app->buffer_old = NULL;
-    if (app->buffer_bmp) {
-        DeleteObject(app->buffer_bmp);
-        app->buffer_bmp = NULL;
-    }
-    app->buffer_w = 0;
-    app->buffer_h = 0;
-}
-
-static void mp_free_pens(MpApp *app)
-{
-    if (!app)
-        return;
-    for (int i = 0; i < MP_PEN_COUNT; ++i) {
-        if (app->pens[i]) {
-            DeleteObject(app->pens[i]);
-            app->pens[i] = NULL;
-        }
-    }
-}
-
 static void mp_app_cleanup(MpApp *app)
 {
     if (!app || app->cleaned_up)
         return;
     app->cleaned_up = TRUE;
-    mp_free_buffer(app);
-    mp_free_pens(app);
     if (app->ini_path) {
         HANDLE heap = GetProcessHeap();
         if (heap)
@@ -530,6 +483,8 @@ static void mp_apply_shape(HWND hwnd, const MpApp *app)
         SetWindowPos(hwnd, NULL, 0, 0, (int)cx, (int)cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+static void mp_sync_render(HWND hwnd, const MpApp *app);
+
 static void mp_select(HWND hwnd, MpApp *app, int idx)
 {
     if (!app || idx < 0 || idx >= app->monitor_count)
@@ -540,7 +495,7 @@ static void mp_select(HWND hwnd, MpApp *app, int idx)
     mp_ini_write_str(app, L"monitor", app->selected_device);
     mp_update_title(hwnd, app);
     mp_apply_shape(hwnd, app);
-    InvalidateRect(hwnd, NULL, FALSE);
+    mp_sync_render(hwnd, app);
 }
 
 static void mp_select_by_device(HWND hwnd, MpApp *app, const WCHAR *device)
@@ -556,7 +511,7 @@ static void mp_select_by_device(HWND hwnd, MpApp *app, const WCHAR *device)
     }
     mp_update_title(hwnd, app);
     mp_apply_shape(hwnd, app);
-    InvalidateRect(hwnd, NULL, FALSE);
+    mp_sync_render(hwnd, app);
 }
 
 /* ---- geometry ------------------------------------------------------------ */
@@ -586,153 +541,67 @@ static BOOL mp_view_rect(HWND hwnd, const MpApp *app, MpRect *view)
     return view->right > view->left && view->bottom > view->top;
 }
 
-/* ---- painting ------------------------------------------------------------ */
+/* ---- what the renderer shows --------------------------------------------- */
 
-static HDC mp_buffer(MpApp *app, HDC hdc, int w, int h)
+/* Hovering counts as visible; otherwise covered means hidden at five points. */
+static BOOL mp_is_covered(HWND hwnd)
 {
-    if (!app || w <= 0 || h <= 0)
-        return NULL;
-    if (app->buffer_dc && w == app->buffer_w && h == app->buffer_h)
-        return app->buffer_dc;
-    mp_free_buffer(app);
-    app->buffer_dc = CreateCompatibleDC(hdc);
-    app->buffer_bmp = CreateCompatibleBitmap(hdc, w, h);
-    if (!app->buffer_dc || !app->buffer_bmp) {
-        mp_free_buffer(app);
-        return NULL;
-    }
-    HGDIOBJ old = SelectObject(app->buffer_dc, app->buffer_bmp);
-    if (!mp_gdi_obj_ok(old)) {
-        mp_free_buffer(app);
-        return NULL;
-    }
-    app->buffer_old = (HBITMAP)old;
-    app->buffer_w = w;
-    app->buffer_h = h;
-    return app->buffer_dc;
-}
-
-static void mp_ensure_pens(MpApp *app)
-{
-    if (!app)
-        return;
-    static const struct {
-        int width;
-        COLORREF color;
-    } specs[MP_PEN_COUNT] = {
-        {3, RGB(0, 0, 0)},     /* MP_PEN_BACK */
-        {1, RGB(255, 0, 0)},   /* MP_PEN_RED */
-        {1, RGB(0, 255, 0)},   /* MP_PEN_GREEN */
-        {1, RGB(0, 0, 255)},   /* MP_PEN_BLUE */
-        {1, RGB(255, 255, 0)}, /* MP_PEN_YELLOW */
-    };
-    for (int i = 0; i < MP_PEN_COUNT; ++i) {
-        if (!app->pens[i])
-            app->pens[i] = CreatePen(PS_SOLID, specs[i].width, specs[i].color);
-    }
-}
-
-static void mp_line(HDC dc, int x0, int y0, int x1, int y1)
-{
-    MoveToEx(dc, x0, y0, NULL);
-    LineTo(dc, x1, y1);
-}
-
-static void mp_paint(HWND hwnd, MpApp *app, HDC hdc)
-{
-    if (!app)
-        return;
-    RECT client = {0, 0, 0, 0};
-    if (!GetClientRect(hwnd, &client) || client.right <= 0 || client.bottom <= 0)
-        return;
-    HDC dc = mp_buffer(app, hdc, client.right, client.bottom);
-    if (!dc)
-        return;
-    FillRect(dc, &client, (HBRUSH)GetStockObject(BLACK_BRUSH));
-
-    const MpMonitor *sel = mp_selected_monitor(app);
-    MpRect view;
-    if (sel && mp_view_rect(hwnd, app, &view)) {
-        RECT mon = sel->rc;
-        HDC screen = GetDC(NULL);
-        if (screen) {
-            SetStretchBltMode(dc, HALFTONE);
-            SetBrushOrgEx(dc, 0, 0, NULL);
-            StretchBlt(dc, (int)view.left, (int)view.top, (int)(view.right - view.left),
-                       (int)(view.bottom - view.top), screen, mon.left, mon.top, mon.right - mon.left,
-                       mon.bottom - mon.top, SRCCOPY);
-            ReleaseDC(NULL, screen);
-        }
-
-        POINT cursor = {0, 0};
-        MpPoint at;
-        if (GetCursorPos(&cursor) &&
-            mp_screen_to_view(view, mp_rect(mon), (MpPoint){(int32_t)cursor.x, (int32_t)cursor.y}, &at)) {
-            int pen_idx = MP_PEN_RED;
-            if (GetAsyncKeyState(VK_MBUTTON) < 0)
-                pen_idx = MP_PEN_YELLOW;
-            else if (GetAsyncKeyState(VK_RBUTTON) < 0)
-                pen_idx = MP_PEN_BLUE;
-            else if (GetAsyncKeyState(VK_LBUTTON) < 0)
-                pen_idx = MP_PEN_GREEN;
-
-            mp_ensure_pens(app);
-            HPEN back = app->pens[MP_PEN_BACK];
-            HPEN front = app->pens[pen_idx];
-            if (back && front) {
-                HGDIOBJ old = SelectObject(dc, back);
-                if (mp_gdi_obj_ok(old)) {
-                    int len = MulDiv(8, (int)mp_window_dpi(hwnd), 96);
-                    int x = (int)at.x, y = (int)at.y;
-                    mp_line(dc, x - len, y, x + len + 1, y);
-                    mp_line(dc, x, y - len, x, y + len + 1);
-                    HGDIOBJ mid = SelectObject(dc, front);
-                    if (mp_gdi_obj_ok(mid)) {
-                        mp_line(dc, x - len, y, x + len + 1, y);
-                        mp_line(dc, x, y - len, x, y + len + 1);
-                    }
-                    SelectObject(dc, old);
-                }
-            }
-        }
-    }
-    BitBlt(hdc, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
-}
-
-/* Adaptive refresh cadence: 10 fps while hovered, 5 fps while visible,
- * 1 fps while covered at five sample points, 0 fps when hidden/minimized. */
-static void mp_on_timer(HWND hwnd, MpApp *app)
-{
-    if (!app || !IsWindowVisible(hwnd) || IsIconic(hwnd))
-        return;
-    int cadence = 2;
     POINT pt = {0, 0};
     RECT rc = {0, 0, 0, 0};
-    if (GetCursorPos(&pt) && GetWindowRect(hwnd, &rc)) {
-        if (PtInRect(&rc, pt)) {
-            cadence = 1;
-        } else {
-            LONG mid_x = rc.left + (rc.right - rc.left) / 2;
-            LONG mid_y = rc.top + (rc.bottom - rc.top) / 2;
-            POINT probes[5] = {{rc.left + 8, rc.top + 8},
-                               {rc.right - 9, rc.top + 8},
-                               {rc.left + 8, rc.bottom - 9},
-                               {rc.right - 9, rc.bottom - 9},
-                               {mid_x, mid_y}};
-            BOOL seen = FALSE;
-            for (int i = 0; i < 5 && !seen; ++i) {
-                HWND hit = WindowFromPoint(probes[i]);
-                if (hit == hwnd || (hit && GetAncestor(hit, GA_ROOT) == hwnd))
-                    seen = TRUE;
-            }
-            if (!seen)
-                cadence = 10;
-        }
+    if (!GetCursorPos(&pt) || !GetWindowRect(hwnd, &rc) || PtInRect(&rc, pt))
+        return FALSE;
+    LONG mid_x = rc.left + (rc.right - rc.left) / 2;
+    LONG mid_y = rc.top + (rc.bottom - rc.top) / 2;
+    POINT probes[5] = {{rc.left + 8, rc.top + 8},
+                       {rc.right - 9, rc.top + 8},
+                       {rc.left + 8, rc.bottom - 9},
+                       {rc.right - 9, rc.bottom - 9},
+                       {mid_x, mid_y}};
+    for (int i = 0; i < 5; ++i) {
+        HWND hit = WindowFromPoint(probes[i]);
+        if (hit == hwnd || (hit && GetAncestor(hit, GA_ROOT) == hwnd))
+            return FALSE;
     }
-    if (++app->preview_tick < cadence)
+    return TRUE;
+}
+
+/* Tells the render thread what to draw; it draws at its own pace. */
+static void mp_sync_render(HWND hwnd, const MpApp *app)
+{
+    if (!app || !app->render)
         return;
-    app->preview_tick = 0;
-    InvalidateRect(hwnd, NULL, FALSE);
+    MpRenderView v;
+    ZeroMemory(&v, sizeof(v));
+    RECT client = {0, 0, 0, 0};
+    v.visible = IsWindowVisible(hwnd) && !IsIconic(hwnd) && GetClientRect(hwnd, &client);
+    v.client_w = client.right;
+    v.client_h = client.bottom;
+    v.covered = v.visible && mp_is_covered(hwnd);
+    v.dpi = mp_window_dpi(hwnd);
+    const MpMonitor *sel = mp_selected_monitor(app);
+    if (sel) {
+        lstrcpynW(v.device, sel->device, (int)MP_COUNT(v.device));
+        v.monitor = sel->rc;
+        /* The client area, not the window: invisible borders reach next door. */
+        RECT both;
+        MapWindowPoints(hwnd, NULL, (POINT *)&client, 2);
+        v.on_shown_monitor = IntersectRect(&both, &client, &sel->rc);
+    }
+    mp_render_update(app->render, &v);
+}
+
+static LRESULT CALLBACK mp_view_proc(HWND hwnd, UINT msg, WPARAM w_param, LPARAM l_param)
+{
+    switch (msg) {
+    case WM_NCHITTEST:
+        return HTTRANSPARENT; /* the main window handles all input */
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT:
+        ValidateRect(hwnd, NULL);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, w_param, l_param);
 }
 
 /* ---- click-to-jump forwarding -------------------------------------------- */
@@ -844,6 +713,18 @@ static void mp_forward_click(HWND hwnd, MpApp *app, UINT msg, LPARAM l_param)
 
 /* ---- the title bar's menu ------------------------------------------------ */
 
+/* The open menu keeps F1 to itself, so take it from the menu's message loop. */
+static LRESULT CALLBACK mp_menu_keys(int code, WPARAM w_param, LPARAM l_param)
+{
+    const MSG *m = (const MSG *)l_param;
+    if (code == MSGF_MENU && m->message == WM_KEYDOWN && m->wParam == VK_F1) {
+        EndMenu();
+        PostMessageW(m->hwnd, MP_WM_OPEN_HELP, 0, 0);
+        return 1;
+    }
+    return CallNextHookEx(NULL, code, w_param, l_param);
+}
+
 static void mp_show_menu(HWND hwnd, MpApp *app, int x, int y)
 {
     if (!app)
@@ -878,15 +759,21 @@ static void mp_show_menu(HWND hwnd, MpApp *app, int x, int y)
     BOOL topmost = (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
     AppendMenuW(menu, MF_STRING | (topmost ? MF_CHECKED : MF_UNCHECKED), MP_CMD_TOPMOST, L"Always on &Top");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(menu, MF_STRING, MP_CMD_HELP, L"&Help\tF1");
     AppendMenuW(menu, MF_STRING, MP_CMD_EXIT, L"E&xit");
 
     SetForegroundWindow(hwnd);
+    HHOOK keys = SetWindowsHookExW(WH_MSGFILTER, mp_menu_keys, NULL, GetCurrentThreadId());
     UINT cmd = (UINT)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, x, y, 0, hwnd, NULL);
+    if (keys)
+        UnhookWindowsHookEx(keys);
     PostMessageW(hwnd, WM_NULL, 0, 0); /* KB135788 */
     DestroyMenu(menu);
 
     if (cmd == MP_CMD_EXIT) {
         DestroyWindow(hwnd);
+    } else if (cmd == MP_CMD_HELP) {
+        mp_help_show(hwnd);
     } else if (cmd == MP_CMD_TOPMOST) {
         SetWindowPos(hwnd, topmost ? HWND_NOTOPMOST : HWND_TOPMOST, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -915,6 +802,11 @@ static LRESULT CALLBACK mp_wnd_proc(HWND hwnd, UINT msg, WPARAM w_param, LPARAM 
     case WM_CREATE:
         mp_refresh_monitors(hwnd, app);
         mp_update_title(hwnd, app);
+        app->view = CreateWindowExW(0, MP_VIEW_CLASS, NULL, WS_CHILD, 0, 0, 0, 0, hwnd, NULL,
+                                    (HINSTANCE)GetWindowLongPtrW(hwnd, GWLP_HINSTANCE), NULL);
+        app->render = app->view ? mp_render_start(hwnd, app->view) : NULL;
+        if (!app->render)
+            return -1;
         SetTimer(hwnd, MP_TIMER_REFRESH, 100, NULL);
         return 0;
     case WM_MOUSEACTIVATE:
@@ -940,14 +832,25 @@ static LRESULT CALLBACK mp_wnd_proc(HWND hwnd, UINT msg, WPARAM w_param, LPARAM 
     }
     case WM_TIMER:
         if (w_param == MP_TIMER_REFRESH)
-            mp_on_timer(hwnd, app);
+            mp_sync_render(hwnd, app);
+        return 0;
+    case WM_HELP: /* F1 */
+        mp_help_show(hwnd);
+        return TRUE;
+    case MP_WM_OPEN_HELP: /* F1 in the menu */
+        mp_help_show(hwnd);
+        return 0;
+    case MP_WM_RENDER_MODE:
+        ShowWindow(app->view, w_param ? SW_SHOWNA : SW_HIDE);
+        mp_render_redraw(app->render);
         return 0;
     case WM_DISPLAYCHANGE:
         app->forwarded_buttons = 0u;
         mp_refresh_monitors(hwnd, app);
         mp_update_title(hwnd, app);
         mp_apply_shape(hwnd, app);
-        InvalidateRect(hwnd, NULL, FALSE);
+        mp_render_reset(app->render);
+        mp_sync_render(hwnd, app);
         return 0;
     case WM_DPICHANGED: {
         const RECT *r = (const RECT *)l_param;
@@ -1007,15 +910,20 @@ static LRESULT CALLBACK mp_wnd_proc(HWND hwnd, UINT msg, WPARAM w_param, LPARAM 
         break;
     }
     case WM_SIZE:
-        InvalidateRect(hwnd, NULL, FALSE);
+        if (w_param != SIZE_MINIMIZED)
+            SetWindowPos(app->view, NULL, 0, 0, LOWORD(l_param), HIWORD(l_param),
+                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        mp_sync_render(hwnd, app);
         return 0;
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(hwnd, &ps);
-        mp_paint(hwnd, app, hdc);
+        if (!mp_render_has_frame(app->render))
+            FillRect(hdc, &ps.rcPaint, (HBRUSH)GetStockObject(BLACK_BRUSH));
         EndPaint(hwnd, &ps);
+        mp_render_redraw(app->render);
         return 0;
     }
     case WM_LBUTTONDOWN:
@@ -1033,8 +941,8 @@ static LRESULT CALLBACK mp_wnd_proc(HWND hwnd, UINT msg, WPARAM w_param, LPARAM 
     case WM_DESTROY:
         KillTimer(hwnd, MP_TIMER_REFRESH);
         mp_save_place(hwnd, app);
-        mp_free_buffer(app);
-        mp_free_pens(app);
+        mp_render_stop(app->render);
+        app->render = NULL;
         PostQuitMessage(0);
         return 0;
     case WM_NCDESTROY:
@@ -1076,6 +984,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, PWSTR cmd_line, int show
         return 1;
     }
 
+    WNDCLASSEXW view_wc;
+    ZeroMemory(&view_wc, sizeof(view_wc));
+    view_wc.cbSize = sizeof(view_wc);
+    view_wc.lpfnWndProc = mp_view_proc;
+    view_wc.hInstance = instance;
+    view_wc.lpszClassName = MP_VIEW_CLASS;
+    if (!RegisterClassExW(&view_wc)) {
+        mp_app_cleanup(&app);
+        return 1;
+    }
+
     POINT pt = {0, 0};
     (void)GetCursorPos(&pt);
     MONITORINFO mi;
@@ -1104,7 +1023,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, PWSTR cmd_line, int show
     int x = work.left + ((work.right - work.left) - w) / 2;
     int y = work.top + ((work.bottom - work.top) - h) / 2;
 
-    HWND hwnd = CreateWindowExW(0, MP_CLASS, MP_TITLE, WS_OVERLAPPEDWINDOW, x, y, w, h, NULL, NULL, instance, &app);
+    HWND hwnd = CreateWindowExW(0, MP_CLASS, MP_TITLE, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x, y, w, h, NULL, NULL, instance, &app);
     if (!hwnd) {
         mp_app_cleanup(&app);
         return 1;
@@ -1138,10 +1057,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, PWSTR cmd_line, int show
     if (mp_ini_read_int(&app, L"topmost", 0))
         SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 
+    mp_sync_render(hwnd, &app);
+
     MSG m;
     ZeroMemory(&m, sizeof(m));
     BOOL ret;
     while ((ret = GetMessageW(&m, NULL, 0, 0)) > 0) {
+        if (mp_help_key(&m))
+            continue;
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }
